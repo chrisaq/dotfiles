@@ -13,35 +13,19 @@ source_dir=$(dirname "$(realpath "$0")")
 unit_dir=/etc/systemd/system
 config=/etc/cq-wg.json
 
-# Preserve an existing policy. The original workstation script used literal
-# Bash arrays, which can be migrated without sourcing privileged shell code.
+# Preserve the current configuration unless a replacement is supplied.
 if [[ $# == 1 || ! -e $config ]]; then
-    python3 - "${1:-}" "$config" <<'PY'
+    python3 - "${1:-$source_dir/config.json}" "$config" <<'PY'
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
-import shlex
 import sys
 import tempfile
 
 source, destination = sys.argv[1:]
-if source:
-    settings = json.loads(Path(source).read_text())
-else:
-    settings = {"profiles": {"home": "wg-home", "full": "wg-full"},
-                "policy": {"off": [], "home": [], "full": [], "default": "home"}}
-    legacy = Path("/usr/local/bin/wg-policy")
-    if legacy.is_file():
-        text = legacy.read_text()
-        names = {"off": "NEVER_VPN_SSIDS", "home": "HOME_TUNNEL_SSIDS", "full": "FULL_TUNNEL_SSIDS"}
-        for mode, name in names.items():
-            match = re.search(rf"^{name}=\(([^\n]*)\)$", text, re.M)
-            if match:
-                settings["policy"][mode] = shlex.split(match[1])
-        match = re.search(r'^DEFAULT_TUNNEL="(home|full|none|off)"$', text, re.M)
-        if match:
-            settings["policy"]["default"] = "off" if match[1] == "none" else match[1]
+settings = json.loads(Path(source).read_text())
 
 profiles, policy = settings["profiles"], settings["policy"]
 if (set(profiles) != {"home", "full"} or len(set(profiles.values())) != 2
@@ -51,6 +35,23 @@ if (set(profiles) != {"home", "full"} or len(set(profiles.values())) != 2
         or any(not isinstance(policy[mode], list) or not all(isinstance(ssid, str) for ssid in policy[mode])
                for mode in ("home", "full", "off"))):
     sys.exit("Invalid WireGuard policy configuration")
+diagnostics = settings.get("diagnostics", {})
+if not isinstance(diagnostics, dict) or not isinstance(diagnostics.get("targets", []), list):
+    sys.exit("Invalid WireGuard diagnostics settings")
+try:
+    for target in diagnostics.get("targets", []):
+        if not isinstance(target, str):
+            raise ValueError
+        ipaddress.ip_address(target)
+except ValueError:
+    sys.exit("Diagnostic targets must be IP addresses")
+for key in ("ping_count", "ping_timeout"):
+    value = diagnostics.get(key, 1)
+    if type(value) is not int or not 1 <= value <= 5:
+        sys.exit(f"{key} must be an integer from 1 to 5")
+url = settings.get("portal_url", "http://neverssl.com/")
+if not isinstance(url, str) or not re.fullmatch(r"https?://[^/\s]+(?:[^\s]*)", url):
+    sys.exit("Invalid captive portal URL")
 with tempfile.NamedTemporaryFile(mode="w", dir=Path(destination).parent, delete=False) as output:
     json.dump(settings, output, indent=2)
     output.write("\n")
@@ -60,8 +61,7 @@ PY
 fi
 
 install -D -o root -g root -m 0755 "$source_dir/cq-wg" /usr/local/libexec/cq-wg
-if ! systemctl cat wg-policy.service >/dev/null 2>&1; then
-    install -D -m 0644 /dev/stdin "$unit_dir/wg-policy.service" <<'UNIT'
+install -D -m 0644 /dev/stdin "$unit_dir/wg-policy.service" <<'UNIT'
 [Unit]
 Description=Select WireGuard tunnel based on WiFi SSID
 After=systemd-networkd.service iwd.service
@@ -69,14 +69,10 @@ After=systemd-networkd.service iwd.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/libexec/cq-wg tick
+
+[Install]
+WantedBy=multi-user.target
 UNIT
-else
-    install -D -m 0644 /dev/stdin "$unit_dir/wg-policy.service.d/50-cq-wg.conf" <<'UNIT'
-[Service]
-ExecStart=
-ExecStart=/usr/local/libexec/cq-wg tick
-UNIT
-fi
 if ! systemctl cat wg-policy.timer >/dev/null 2>&1; then
     install -D -m 0644 /dev/stdin "$unit_dir/wg-policy.timer" <<'UNIT'
 [Unit]

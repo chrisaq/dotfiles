@@ -1,0 +1,21 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "typer==0.27.3",
+#   "rich==15.0.0",
+#   "textual[syntax]==8.2.8",
+# ]
+# ///
+#:usage: cq_wg [tui|status|config|diag|check|reset|reconnect|home|full|off|auto|portal]
+#:no-args: true
+#:desc: Inspect, diagnose, and manage WireGuard tunnels.
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from cq_wg.cli import app
+
+if __name__ == "__main__":
+    app()

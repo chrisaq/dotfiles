@@ -3,6 +3,17 @@
     <requires lib="gtk+" version="3.20"/>
     <object class="GtkMenu" id="menu">
         <child>
+            <object class="GtkMenuItem" id="dashboard">
+                <property name="visible">True</property>
+                <property name="label">Open WireGuard dashboard</property>
+            </object>
+        </child>
+        <child>
+            <object class="GtkSeparatorMenuItem">
+                <property name="visible">True</property>
+            </object>
+        </child>
+        <child>
             <object class="GtkMenuItem" id="reconnect">
                 <property name="visible">True</property>
                 <property name="label">Reconnect</property>

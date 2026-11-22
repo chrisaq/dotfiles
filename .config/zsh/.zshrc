@@ -824,19 +824,13 @@ cq_wg_diag() {
     : "#:desc: diagnose WireGuard activation, routing, handshake and DNS"
     : "#:usage: cq_wg_diag [iface] [--verbose]"
     : "#:no-args: false"
-    cq_config_source wg || return 1
-    local -a targets
-    [[ -z ${CQ_WG_DIAG_GATEWAY:-} ]] || targets=(--target "$CQ_WG_DIAG_GATEWAY")
-    sudo /usr/local/libexec/cq-wg diag "${targets[@]}" "$@"
+    sudo /usr/local/libexec/cq-wg diag "$@"
 }
 cq_wg_reset() {
     : "#:desc: repair and verify the selected WireGuard tunnel"
     : "#:usage: cq_wg_reset [iface] [--dry-run]"
     : "#:no-args: false"
-    cq_config_source wg || return 1
-    local -a targets
-    [[ -z ${CQ_WG_DIAG_GATEWAY:-} ]] || targets=(--target "$CQ_WG_DIAG_GATEWAY")
-    sudo /usr/local/libexec/cq-wg reset "${targets[@]}" "$@"
+    sudo /usr/local/libexec/cq-wg reset "$@"
 }
 cq_wg_home() {
     : "#:desc: enable split-tunnel WireGuard for this Wi-Fi network"
@@ -860,21 +854,7 @@ cq_wg_portal() {
     : "#:desc: pause WireGuard temporarily for captive portal login"
     : "#:usage: cq_wg_portal"
     : "#:no-args: true"
-    cq_config_source wg || return 1
-    (
-        local token url="${CQ_WG_PORTAL_URL:-http://neverssl.com/}"
-        token=$(sudo /usr/local/libexec/cq-wg portal-start) || exit
-        trap 'sudo /usr/local/libexec/cq-wg portal-end "$token"' EXIT
-        trap 'exit 130' INT
-        trap 'exit 143' TERM HUP
-        print -r -- "[portal] Open $url and complete the login."
-        if command -v xdg-open >/dev/null 2>&1; then
-            xdg-open "$url" >/dev/null 2>&1 &!
-        fi
-        read -r "?Press Enter when the portal login is complete... " || exit
-        trap - EXIT
-        sudo /usr/local/libexec/cq-wg portal-end "$token"
-    )
+    "$HOME/.local/lib/cq-wg/portal" "$@"
 }
 # swap workspaces 1 and 2
 # make this a script for use in i3

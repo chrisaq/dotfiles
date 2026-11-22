@@ -29,6 +29,7 @@
         "menu": "on-click",
         "menu-file": "$HOME/.config/waybar/wireguard-menu.xml",
         "menu-actions": {
+            "dashboard": "ghostty -e \"$HOME/.local/bin/cq_wg\" tui",
             "reconnect": "ghostty --wait-after-command=true -e sudo /usr/local/libexec/cq-wg reconnect",
             "disconnect": "ghostty --wait-after-command=true -e sudo /usr/local/libexec/cq-wg off",
             "split": "ghostty --wait-after-command=true -e sudo /usr/local/libexec/cq-wg home",

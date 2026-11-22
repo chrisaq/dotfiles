@@ -1,0 +1,31 @@
+{
+  "profiles": {
+    "home": "wg-home",
+    "full": "wg-full"
+  },
+  "policy": {
+    "off": [
+      "nv2g",
+      "nv5g",
+      "hiournet",
+      "hiournet_5G",
+      "CQD-Guest",
+      "CQD-P21",
+      "CQD-Kids"
+    ],
+    "home": [
+      "posten.guest"
+    ],
+    "full": [
+      "QDFam",
+      "QDFam-5G"
+    ],
+    "default": "home"
+  },
+  "portal_url": "http://neverssl.com/",
+  "diagnostics": {
+    "targets": [],
+    "ping_count": 1,
+    "ping_timeout": 1
+  }
+}

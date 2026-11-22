@@ -117,6 +117,23 @@ class SuiteTest(unittest.TestCase):
                 self.assertIn(expected, output.getvalue())
                 self.assertNotIn("fixture-key", output.getvalue())
 
+    def test_structured_status_preserves_profiles_when_cache_is_stale_or_missing(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(wg, "RUNTIME", Path(directory)), patch.object(
+                wg, "CONFIG", Path(directory) / "config.json"):
+            wg.CONFIG.write_text(json.dumps({"profiles": {"home": "my-home", "full": "my-full"}}))
+            self.assertIsNone(wg.status_snapshot()["active"])
+            for age in (5, 70):
+                with self.subTest(age=age), contextlib.redirect_stdout(io.StringIO()) as output:
+                    wg.save("status.json", {"time": time.monotonic() - age, "level": "ok",
+                                            "active": ["my-home"], "desired": "home",
+                                            "detail": "fixture", "source": "automatic"}, 0o644)
+                    self.assertEqual(wg.render_status(False, True), 0)
+                    status = json.loads(output.getvalue())
+                    self.assertEqual(status["profiles"]["home"], "my-home")
+                    self.assertEqual(status["config_path"], str(wg.CONFIG))
+                    self.assertEqual(status["fresh"], age == 5)
+                    self.assertEqual(status["active"], ["my-home"] if age == 5 else None)
+
     def test_waybar_status_and_stale_snapshot(self):
         for level, age, expected in (("ok", 0, "wg-home"), ("off", 0, "VPN off"),
                                      ("fault", 0, "VPN !"), ("ok", 61, "VPN ?")):

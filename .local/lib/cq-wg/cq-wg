@@ -612,17 +612,35 @@ def publish(config, desired, source, error=None):
                          "source": source, "active": active, "iface": iface, "detail": detail}, 0o644)
 
 
-def render_status(waybar):
-    status = load(RUNTIME / "status.json")
-    age = time.monotonic() - status.get("time", -float("inf"))
-    if not 0 <= age <= STATUS_TTL:
-        status = {"level": "unknown", "detail": "WireGuard policy status unavailable or stale"}
+def status_snapshot():
+    cached = load(RUNTIME / "status.json")
+    timestamp = cached.get("time") if isinstance(cached, dict) else None
+    age = time.monotonic() - timestamp if isinstance(timestamp, (int, float)) else None
+    fresh = (age is not None and 0 <= age <= STATUS_TTL
+             and cached.get("level") in {"ok", "off", "fault", "pending", "unknown"})
+    config = load(CONFIG)
+    profiles = config.get("profiles", {}) if isinstance(config, dict) else {}
+    status = cached if fresh else {
+        "level": "unknown", "detail": "WireGuard policy status unavailable or stale",
+        "desired": None, "source": None, "active": None, "iface": None,
+    }
+    return {key: status.get(key) for key in ("level", "detail", "desired", "source", "active", "iface")} | {
+        "profiles": profiles, "fresh": fresh, "config_path": str(CONFIG),
+        "age_seconds": int(age) if age is not None and age >= 0 and age < float("inf") else None,
+    }
+
+
+def render_status(waybar, json_output=False):
+    status = status_snapshot()
+    if json_output:
+        print(json.dumps(status))
+        return 0
     level = status["level"]
     iface = status.get("iface")
     text = {"off": "VPN off", "unknown": "VPN ?", "fault": "VPN !",
             "pending": f"{iface} …"}.get(level, iface)
-    active = ", ".join(status.get("active", [])) or "none"
-    tip = (f"Desired: {status.get('desired') or 'unknown'} ({status.get('source', 'unavailable')})\n"
+    active = ", ".join(status["active"] or []) or "none"
+    tip = (f"Desired: {status.get('desired') or 'unknown'} ({(status['source'] or 'unavailable')})\n"
            f"Active: {active}\n{status['detail']}\ncq_wg_diag {iface or 'wg-home'}")
     if waybar:
         import html
@@ -642,20 +660,42 @@ def positive(value):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("diag", "check", "reset", "home", "full", "off",
-                                           "auto", "tick", "status", "waybar", "reconnect", "portal-start", "portal-end"))
+                                           "auto", "tick", "status", "config", "waybar", "reconnect", "portal-url",
+                                           "portal-start", "portal-end"))
     parser.add_argument("interfaces", nargs="*")
     parser.add_argument("--target", action="append")
-    parser.add_argument("--ping-count", type=positive, default=1)
-    parser.add_argument("--ping-timeout", type=positive, default=1)
+    parser.add_argument("--ping-count", type=positive)
+    parser.add_argument("--ping-timeout", type=positive)
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--json", action="store_true")
     args = parser.parse_intermixed_args()
     cmd = args.command
+    if args.json and cmd != "status":
+        parser.error("--json requires status")
     if cmd in ("status", "waybar"):
-        return render_status(cmd == "waybar")
+        return render_status(cmd == "waybar", args.json)
     config = load(CONFIG)
+    if cmd == "config":
+        if args.interfaces:
+            parser.error("config accepts no interfaces")
+        loaded = isinstance(config, dict) and "profiles" in config and "policy" in config
+        print(f"Config: {CONFIG}")
+        print("State: loaded" if loaded else "State: missing, unreadable, or invalid")
+        return 0 if loaded else 1
+    if cmd == "portal-url":
+        if args.interfaces:
+            parser.error("portal-url accepts no interfaces")
+        if not config:
+            raise Failure("Install the controller configuration at /etc/cq-wg.json")
+        print(config.get("portal_url", "http://neverssl.com/"))
+        return 0
     if not config or os.geteuid():
         raise Failure("Run the standalone installer and use sudo")
+    defaults = config.get("diagnostics", {})
+    args.target = args.target if args.target is not None else defaults.get("targets", [])
+    args.ping_count = args.ping_count or defaults.get("ping_count", 1)
+    args.ping_timeout = args.ping_timeout or defaults.get("ping_timeout", 1)
     config["profiles"] = {mode: profile_config(iface) for mode, iface in config["profiles"].items()}
     by_iface = {p["link"]: mode for mode, p in config["profiles"].items()}
     modes = []

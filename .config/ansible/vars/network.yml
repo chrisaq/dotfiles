@@ -104,23 +104,3 @@ wg_full:
     - { destination: 10.1.0.0/16, metric: 50 }
   peer_public_key: "p/d8IwOvuJzP3LqYd7yDkYlyyEY9jDD9yUk6k6cq0lg="
   endpoint: "{{ wg_endpoint }}"
-
-# ─── SSID → tunnel policy (consumed by templates/wg-policy.sh.j2) ────────────
-wg_policy_never_vpn:
-  - nv2g
-  - nv5g
-  - hiournet
-  - hiournet_5G
-  - CQD-Guest
-  - CQD-P21
-  - CQD-Kids
-
-wg_policy_home_tunnel:
-  - posten.guest
-
-wg_policy_full_tunnel:
-  - QDFam
-  - QDFam-5G
-
-# Unknown SSID → bring up this tunnel ("home", "full" or "none")
-wg_policy_default: home
