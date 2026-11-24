@@ -23,8 +23,8 @@
       }
     },
     "robert": {
-    "npm": "@ai-sdk/openai-compatible",
-    "name": "robert (llama-swap)",
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "robert (llama-swap)",
       "options": {
         "baseURL": "http://robert.int.kotelett.no:8080/v1"
       },
@@ -322,6 +322,14 @@
     "mcp-semgrep": {
       "type": "remote",
       "url": "https://mcp-semgrep.k8s.int.kotelett.no/mcp",
+      "enabled": true
+    },
+    "atuin": {
+      "type": "local",
+      "command": [
+        "/usr/bin/atuin",
+        "mcp"
+      ],
       "enabled": true
     }
   },
