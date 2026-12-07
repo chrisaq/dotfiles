@@ -202,7 +202,7 @@ def apply(ctx):
                             "--path",
                             str(folder),
                             "--manifest-path",
-                            str(folder),
+                            str(folder / HOST),
                         ],
                         timeout=30,
                     )
