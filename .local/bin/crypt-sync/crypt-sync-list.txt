@@ -1,4 +1,6 @@
 user-config.gpg:.config/git/user-config
+user-config-bitbucket.gpg:.config/git/user-config-bitbucket
+user-config-github-chrisaq.gpg:.config/git/user-config-github-chrisaq
 vdirsynconf.gpg:.config/vdirsyncer/config
 taskrc.gpg:.config/task/taskrc
 task.ca.cert.pem.gpg:.local/share/task/ca.cert.pem
