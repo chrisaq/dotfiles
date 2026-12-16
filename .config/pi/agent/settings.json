@@ -1,0 +1,16 @@
+{
+  "lastChangelogVersion": "1.5.2",
+  "defaultProvider": "halogen",
+  "defaultModel": "halogen-qwen3.8-flash-next",
+  "theme": "dark",
+  "hideThinkingBlock": true,
+  "packages": [
+    "npm:@99percentpeople/pi-ssh-remote"
+  ],
+  "skills": [
+    "~/.agents/skills"
+  ],
+  "modelThinkingLevels": {
+    "halogen/halogen-qwen3.8-flash-next": "medium"
+  }
+}

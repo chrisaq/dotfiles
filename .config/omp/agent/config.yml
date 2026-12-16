@@ -1,0 +1,29 @@
+enabledModels:
+  - halogen/*
+  - carnelian/*
+setupVersion: 3
+modelRoles:
+  default: carnelian/qwen4-35b-a3b-heretic-v3-ud-iq4_xs:minimal
+  smol: carnelian/qwen4-35b-a3b-heretic-v3-ud-iq4_xs
+startup:
+  showSplash: true
+symbolPreset: nerd
+statusLine:
+  preset: nerd
+composer:
+  tokenRate: true
+task:
+  agentModelOverrides:
+    reviewer: carnelian/qwen4-35b-a3b-heretic-v3-ud-iq4_xs
+    scout: carnelian/qwen4-35b-a3b-heretic-v3-ud-iq4_xs
+    task: carnelian/qwen4-35b-a3b-heretic-v3-ud-iq4_xs
+  disabledAgents:
+    - security-reviewer
+    - seance
+    - sonic
+  eager: preferred
+  maxConcurrency: 4
+  showResolvedModelBadge: true
+update:
+  auto: false
+defaultThinkingLevel: medium

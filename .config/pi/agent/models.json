@@ -1,0 +1,70 @@
+{
+  "providers": {
+    "halogen": {
+      "baseUrl": "http://robert.int.kotelett.no:8731/v1",
+      "api": "openai-completions",
+      "apiKey": "none",
+      "models": [
+        {
+          "id": "halogen-qwen3.8-flash-next",
+          "name": "Qwen3.8 Flash Next (halogen NPU)",
+          "contextWindow": 262144,
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": "none",
+            "minimal": "minimal",
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "xhigh"
+          },
+          "input": [
+            "text",
+            "image"
+          ],
+          "inputLimits": {
+            "images": {
+              "resize": {
+                "maxWidth": 1920,
+                "maxHeight": 1920,
+                "maxBytes": 4718592,
+                "jpegQuality": 80
+              }
+            }
+          }
+        }
+      ]
+    },
+    "carnelian": {
+      "baseUrl": "http://hexen.int.kotelett.no:18000/v1",
+      "api": "openai-completions",
+      "apiKey": "none",
+      "compat": {
+        "supportsStore": false,
+        "supportsDeveloperRole": false,
+        "supportsReasoningEffort": true,
+        "thinkingFormat": "openai",
+        "maxTokensField": "max_tokens"
+      },
+      "models": [
+        {
+          "id": "qwen4-35b-a3b-heretic-v3-ud-iq4_xs",
+          "name": "Qwen4 35B A3B Heretic v3 (Carnelian)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": "none",
+            "minimal": "minimal",
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "xhigh"
+          },
+          "input": [
+            "text"
+          ],
+          "contextWindow": 131072
+        }
+      ]
+    }
+  }
+}
