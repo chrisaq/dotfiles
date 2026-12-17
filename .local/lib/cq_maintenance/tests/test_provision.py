@@ -21,6 +21,7 @@ class SetupTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name)
+        (self.home / "runtime").mkdir(mode=0o700)
         env = {
             "HOME": str(self.home),
             "XDG_CONFIG_HOME": str(self.home / ".config"),
@@ -123,34 +124,31 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(result.status, "required")
         self.ctx.run.assert_not_called()
 
-    def test_missing_generation_is_staged(self):
+    def test_missing_wrapper_and_manifests_use_installed_host_without_aur(self):
         for value in browser.environment(self.ctx).values():
             Path(value).mkdir(parents=True)
+        self.ctx.item = self.ctx.item.model_copy(deep=True)
+        self.ctx.item.options["browsers"] = ["firefox", "chromium"]
         wrapper, targets = browser.paths(self.ctx)
-
-        def run(args, **kwargs):
-            if args[0] == "gopass-jsonapi":
-                stage = Path(args[args.index("--path") + 1])
-                self.assertNotEqual(stage, wrapper.parent)
-                (stage / "gopass_wrapper.sh").write_text(
-                    "#!/bin/sh\nexec gopass-jsonapi listen\n"
-                )
-                (stage / browser.HOST).write_text(
-                    json.dumps(
-                        {
-                            "name": "com.justwatch.gopass",
-                            "type": "stdio",
-                            "path": "/staged",
-                            "allowed_extensions": ["fixture"],
-                        }
-                    )
-                )
-            return done()
-
-        self.ctx.run = run
-        browser.apply(self.ctx)
-        self.assertEqual(browser.inspect(self.ctx), ([], []))
-        self.assertEqual(json.loads(targets[0][1].read_text())["path"], str(wrapper))
+        with (
+            patch.object(recipes.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            patch.object(packages, "aur_steps", side_effect=AssertionError("No AUR needed")),
+        ):
+            steps, blockers, _ = recipes.get("browser").plan(self.ctx, "apply")
+            self.assertFalse(blockers)
+            self.assertEqual([step.kind for step in steps], ["browser"])
+            self.assertFalse(wrapper.exists())
+            browser.apply(self.ctx)
+            self.assertEqual(browser.inspect(self.ctx), ([], []))
+        self.assertIn("exec /usr/bin/gopass-jsonapi listen", wrapper.read_text())
+        self.assertEqual(
+            [call.args[0] for call in self.ctx.run.call_args_list], [["sh", "-n"]]
+        )
+        for name, path in targets:
+            data = json.loads(path.read_text())
+            key, extension = browser.allowlist(name)
+            self.assertEqual(data["path"], str(wrapper))
+            self.assertEqual(data[key], [extension])
 
     def test_symlink_and_stale_file_refused(self):
         self.fixture()
@@ -288,13 +286,24 @@ class SetupTests(unittest.TestCase):
                 core.apply(value, lambda _: True, lambda _: None)
             self.assertEqual(provider.apply.call_count, 1)
 
-    def test_disabled_and_unsupported(self):
+    def test_disabled_and_non_arch_browser_prerequisites(self):
         self.settings.setup["paru"].enabled = False
         self.assertEqual(core.inspect_one("paru", self.settings).status, "disabled")
-        with patch.object(packages, "arch", return_value=False):
-            self.assertEqual(
-                core.inspect_one("gopass-jsonapi", self.settings).status, "unsupported"
-            )
+        self.fixture()
+        with (
+            patch.object(packages, "arch", return_value=False),
+            patch.object(recipes.shutil, "which", return_value=None),
+        ):
+            result = core.inspect_one("gopass-jsonapi", self.settings)
+            self.assertEqual(result.status, "blocked")
+            self.assertTrue(any("Install gopass-jsonapi" in detail for detail in result.details))
+        with (
+            patch.object(packages, "arch", return_value=False),
+            patch.object(recipes.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+        ):
+            value = core.plan("gopass-jsonapi", settings=self.settings)
+            self.assertFalse(value.blockers)
+            self.assertEqual([step.kind for step in value.steps], ["browser"])
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ from .util import run,read_json,state_dir,Problem
 from .view import COLORS,age
 
 class ConfirmAction(ModalScreen[bool]):
+    BINDINGS = [Binding("escape,q", "close", "Cancel", priority=True)]
     DEFAULT_CSS='ConfirmAction {align:center middle;} ConfirmAction > Vertical {width:90%; max-width:76; height:80%; max-height:24; padding:1 2; background:$surface; border:round $warning;} ConfirmAction #confirmation-body {height:1fr;} ConfirmAction Horizontal {height:3; align:center middle;}'
     def __init__(self,title,body):super().__init__();self.title_text=title;self.body=body
     def compose(self):
@@ -25,12 +26,12 @@ class ConfirmAction(ModalScreen[bool]):
     def on_button_pressed(self,event):
         event.stop()
         self.dismiss(event.button.id=='yes')
-    def key_escape(self):self.dismiss(False)
+    def action_close(self):self.dismiss(False)
 
 class MaintenanceApp(App):
     TITLE='cq_maintenance'
     CSS='''#body {height:1fr;} #checks {width:48%;} #detail-pane {width:52%; height:1fr; padding:1 2;} #detail {height:auto;} .narrow #body {layout:vertical;} .narrow #checks {width:100%; height:14;} .narrow #detail-pane {width:100%; height:1fr;} #buttons {height:auto; dock:bottom;} #buttons Button {min-width:10; margin-right:1;} #hint {height:2; padding:0 1;}'''
-    BINDINGS=[Binding('r','refresh','Refresh'),Binding('f','fix_all','Fix all'),Binding('s','fix_selected','Fix selected'),Binding('v','review','Review'),Binding('o','open','Open'),Binding('e','toggle','Enable/disable'),Binding('ctrl+t','theme','Theme'),Binding('q','quit','Quit'),Binding('t','setup','Setup'),Binding('question_mark','guide','Guide'),Binding('h','guide','Guide',show=False)]
+    BINDINGS=[Binding('r,ctrl+r','refresh','Refresh'),Binding('f','fix_all','Fix all'),Binding('s','fix_selected','Fix selected'),Binding('v','review','Review'),Binding('o','open','Open'),Binding('e','toggle','Enable/disable'),Binding('ctrl+t','theme','Theme'),Binding('q,escape','quit','Quit'),Binding('t','setup','Setup'),Binding('question_mark','guide','Guide'),Binding('h','guide','Guide',show=False)]
     def __init__(self,select=None,view='health',startup_guide=False):
         super().__init__();self.startup_guide=startup_guide;self.selected=select;self.rows={};self.initial_view=view;self.setup_selection=select if view=='setup' else None
         self.action_status={}

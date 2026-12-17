@@ -19,6 +19,7 @@ COLORS = {
     "disabled": "grey50",
     "unsupported": "grey50",
 }
+SETUP_KEYS = "↑/↓ Select · a Apply repair · r Inspect · Esc / q Back"
 
 
 def plan_token(value):
@@ -28,8 +29,9 @@ def plan_token(value):
 class SetupScreen(ModalScreen):
     DEFAULT_CSS = """SetupScreen {background:$background;} #su-title {height:auto; min-height:3; padding:1; color:$primary; background:$surface;} #su-body {height:1fr;} #su-items {width:35%; border:round $primary-muted;} #su-pane {width:65%; padding:0 1; border:round $secondary-muted;} #su-detail {height:auto;} #su-buttons {height:3;} #su-buttons Button {min-width:14; margin-right:1;} #su-status {height:2; padding:0 1;} SetupScreen.narrow #su-body {layout:vertical;} SetupScreen.narrow #su-items {width:100%; height:10;} SetupScreen.narrow #su-pane {width:100%; height:1fr;}"""
     BINDINGS = [
-        Binding("escape", "close", "Health", priority=True),
-        Binding("ctrl+r", "refresh", "Inspect", priority=True),
+        Binding("escape,q", "close", "Back", priority=True),
+        Binding("r,ctrl+r", "refresh", "Inspect", priority=True),
+        Binding("a", "apply_selected", "Apply repair", priority=True),
         Binding("e", "toggle", "Enable/disable", priority=True),
     ]
 
@@ -43,7 +45,7 @@ class SetupScreen(ModalScreen):
 
     def compose(self):
         yield Static(
-            "Machine setup · explicit, reviewed installation and repair · hidden from Waybar by default",
+            "Machine setup · Select an item to see its repair plan",
             id="su-title",
         )
         with Horizontal(id="su-body"):
@@ -52,17 +54,16 @@ class SetupScreen(ModalScreen):
                 yield Static("Inspecting setup…", id="su-detail", markup=False)
         with HorizontalScroll(id="su-buttons"):
             for id, label in [
-                ("inspect", "Inspect"),
-                ("plan", "Preview plan"),
-                ("apply", "Apply selected"),
+                ("apply", "Apply repair (a)"),
+                ("inspect", "Inspect (r)"),
                 ("rebuild", "Rebuild paru"),
                 ("toggle", "Enable/disable (e)"),
                 ("upgrade", "Arch upgrade"),
-                ("close", "Health"),
+                ("close", "Back (Esc / q)"),
             ]:
                 yield Button(label, id="su-" + id)
         yield Static(
-            "e Enable/disable selected item · Viewing and planning never install packages.",
+            SETUP_KEYS,
             id="su-status",
             markup=False,
         )
@@ -76,7 +77,7 @@ class SetupScreen(ModalScreen):
         self.set_class(event.size.width < 110, "narrow")
 
     def controls(self):
-        for id in ["inspect", "plan", "apply", "rebuild", "toggle", "upgrade"]:
+        for id in ["inspect", "apply", "rebuild", "toggle", "upgrade"]:
             self.query_one("#su-" + id, Button).disabled = self.busy
         self.query_one("#su-apply", Button).disabled = (
             self.busy
@@ -93,6 +94,8 @@ class SetupScreen(ModalScreen):
         if self.busy:
             return
         self.busy = True
+        self.seq += 1
+        self.current_plan = None
         self.controls()
         try:
             observations = await asyncio.to_thread(inspect_all, None, True)
@@ -110,7 +113,10 @@ class SetupScreen(ModalScreen):
                     key=row.id,
                 )
             if self.selected not in self.rows:
-                self.selected = next(iter(self.rows), None)
+                self.selected = next(
+                    (row.id for row in observations if row.status == "required"),
+                    next(iter(self.rows), None),
+                )
             if self.selected:
                 table.move_cursor(row=list(self.rows).index(self.selected))
         except Exception as error:
@@ -140,6 +146,8 @@ class SetupScreen(ModalScreen):
         self.seq += 1
         seq = self.seq
         id = self.selected
+        self.current_plan = None
+        self.controls()
         try:
             item = load().setup[id]
             row = self.rows.get(id)
@@ -151,18 +159,18 @@ class SetupScreen(ModalScreen):
             ]
             if item.enabled:
                 value = await asyncio.to_thread(plan, id, action)
-                if seq != self.seq:
+                if seq != self.seq or id != self.selected or self.busy:
                     return
                 self.current_plan = value
-                lines += ["Dependency plan:"] + [
-                    f"{i}. {s.title}"
-                    + (
-                        " [" + ", ".join(s.options["packages"]) + "]"
-                        if s.options.get("packages")
-                        else ""
-                    )
-                    for i, s in enumerate(value.steps, 1)
-                ]
+                if value.steps:
+                    lines.append("Repair plan")
+                    for i, step in enumerate(value.steps, 1):
+                        packages = step.options.get("packages", [])
+                        title = step.title + (" [" + ", ".join(packages) + "]" if packages else "")
+                        lines.append(f"{i}. {title}")
+                lines.extend(
+                    change for change in value.changes if not row or change not in row.details
+                )
                 lines += ["BLOCKED: " + b for b in value.blockers]
                 if not value.steps and not value.blockers:
                     lines += ["Already ready; applying makes no changes."]
@@ -195,12 +203,10 @@ class SetupScreen(ModalScreen):
             self.action_close()
         elif key == "inspect":
             self.action_refresh()
-        elif key == "plan":
-            self.preview()
         elif key == "rebuild":
             self.preview("rebuild")
         elif key == "apply":
-            self.apply_selected()
+            self.action_apply_selected()
         elif key == "toggle":
             self.action_toggle()
         elif key == "upgrade":
@@ -213,15 +219,16 @@ class SetupScreen(ModalScreen):
         toggle_setup(self.selected, not load().setup[self.selected].enabled)
         self.action_refresh()
 
-    def apply_selected(self):
+    def action_apply_selected(self):
         if (
             self.busy
             or not self.current_plan
+            or self.current_plan.id != self.selected
             or self.current_plan.blockers
             or not self.current_plan.steps
         ):
             return
-        self.app.launch(
+        code = self.app.launch(
             [
                 "setup-apply",
                 self.selected,
@@ -231,6 +238,12 @@ class SetupScreen(ModalScreen):
                 plan_token(self.current_plan),
             ]
         )
+        message = (
+            "Repair command completed · see refreshed setup status"
+            if code == 0
+            else "Repair did not complete · see the selected item's details and recent actions"
+        )
+        self.query_one("#su-status", Static).update(SETUP_KEYS + "\n" + message)
         self.action_refresh()
 
     def action_close(self):

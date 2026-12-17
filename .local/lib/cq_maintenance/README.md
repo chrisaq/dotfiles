@@ -16,7 +16,7 @@ Without an interactive terminal, no arguments prints the guide. Opening guidance
 never performs setup; **Open Setup** opens the reviewed checklist.
 
 ```sh
-cq_maintenance setup                 # enable only the observing timer
+cq_maintenance setup                 # open the machine setup checklist
 cq_maintenance status --json         # cached; no network or repairs
 cq_maintenance check --all           # refresh, including remote metadata
 cq_maintenance check dotfiles
@@ -165,18 +165,22 @@ To force early observations from the CLI, use `cq_maintenance check <id>` or
 Press `t` / **Setup** in the dashboard, or start directly with:
 
 ```sh
-cq_maintenance tui --view setup
+cq_maintenance setup
+cq_maintenance setup maintenance --apply
+cq_maintenance setup gopass-jsonapi
+cq_maintenance setup gopass-jsonapi --apply
 cq_maintenance setup-status --json
-cq_maintenance setup-plan gopass-jsonapi
-cq_maintenance setup-apply gopass-jsonapi --dry-run
-cq_maintenance setup-apply gopass-jsonapi
 cq_maintenance setup-apply paru --action rebuild
 ```
 
 Inspection and preview do not install packages, change configuration, decrypt
 secrets, launch a password listener or open authentication prompts. Setup has
-its own readiness states and is hidden from Waybar by default. The existing
-`cq_maintenance setup` command still only installs/enables the observing timer.
+its own readiness states and is hidden from Waybar by default. The Setup screen
+shows the selected item's plan automatically. **Apply repair** (`a`) runs that
+plan after review and rechecks the item. `r` refreshes, and `Esc` or `q` goes
+back from a dialog or quits from the dashboard. Without an interactive terminal,
+bare `setup` prints readiness. The `setup-status`, `setup-plan`, and
+`setup-apply` commands remain available for scripting.
 Missing monitor units or an absent timer enablement link produce a cheap cached
 health warning even after a manual check; stopped collectors expire by heartbeat.
 Enabled mail checks continue to report missing mail setup in ordinary health.
@@ -194,13 +198,15 @@ The initial recipes are:
   for build review, then run `makepkg -si` as the normal user. Never use the
   broken helper to repair itself. The explicit rebuild action is available even
   when the startup test succeeds. Switching away from `paru-git` is not automatic.
-* `gopass-jsonapi`: install missing `gopass-jsonapi-git`, gopass and GnuPG, then
+* `gopass-jsonapi`: use the installed executables or install missing Arch
+  repository packages, then
   configure the selected native messaging targets. Zen/Firefox is the default;
   Chrome, Chromium, Brave and Vivaldi are optional `browsers` values. Preserve
   existing extension allowlists and wrapper customizations. Set `GNUPGHOME` and
   `PASSWORD_STORE_DIR`, and align gopass's `[mounts] path` while preserving other
   mounts/settings. Existing key/store directories must already be restored.
-  A locked key is a runtime condition, not a setup defect.
+  The Gopass Bridge browser extension and key unlocking are separate from
+  native-host configuration.
 
 Shared defaults are in `config.toml`; machine overrides use the adjacent
 `config.local.toml`. Setup enable/disable in the UI writes only that local file:

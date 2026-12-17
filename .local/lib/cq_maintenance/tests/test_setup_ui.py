@@ -75,15 +75,17 @@ class SetupUITests(unittest.IsolatedAsyncioTestCase):
                 if os.environ.get("CQ_SETUP_PREVIEW"):
                     app.save_screenshot(f"setup-{theme}-{size[0]}.svg", path="/tmp")
                 if not blocked:
-                    screen.apply_selected()
+                    await pilot.press("a")
                     await pilot.pause()
                     self.assertEqual(
                         launch.call_args.args[0][:2], ["setup-apply", "gopass-jsonapi"]
                     )
                     self.assertIn("--expected-plan", launch.call_args.args[0])
-                await pilot.press("escape")
+                await pilot.press("q" if blocked else "escape")
                 await pilot.pause()
                 self.assertNotIsInstance(app.screen, SetupScreen)
+                await pilot.press("escape" if blocked else "q")
+                self.assertFalse(app.is_running)
 
     async def test_dark(self):
         await self.exercise((120, 38), "macchiato")

@@ -11,6 +11,21 @@ from cq_maintenance.model import Settings
 
 
 class GuideCLITests(unittest.TestCase):
+    def test_setup_routes_preview_and_explicit_repair(self):
+        with (
+            patch('cq_maintenance.cli.setup_status') as status,
+            patch('cq_maintenance.cli.setup_plan') as preview,
+            patch('cq_maintenance.cli.setup_apply') as repair,
+        ):
+            runner = CliRunner()
+            self.assertEqual(runner.invoke(app, ['setup']).exit_code, 0)
+            status.assert_called_once_with(json_output=False)
+            self.assertEqual(runner.invoke(app, ['setup','gopass-jsonapi']).exit_code, 0)
+            preview.assert_called_once_with('gopass-jsonapi', json_output=False)
+            repair.assert_not_called()
+            self.assertEqual(runner.invoke(app, ['setup','gopass-jsonapi','--apply']).exit_code, 0)
+            repair.assert_called_once_with('gopass-jsonapi', yes=False, expected_plan=None)
+
     def test_help_aliases_include_quickstart(self):
         for flag in ('--help','-h'):
             with self.subTest(flag=flag):

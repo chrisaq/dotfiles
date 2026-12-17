@@ -27,6 +27,12 @@ MAIL_PACKAGES = {
     "notmuch2": "python-notmuch2",
 }
 
+BROWSER_PACKAGES = {"gopass-jsonapi": "gopass-jsonapi", "gopass": "gopass", "gpg": "gnupg"}
+
+
+def missing_browser_packages():
+    return [package for tool, package in BROWSER_PACKAGES.items() if not shutil.which(tool)]
+
 
 def mail_components(settings):
     return sorted(
@@ -95,7 +101,7 @@ def _builtin_inspect(ctx):
     status = "ready"
     if p not in PROVIDERS:
         raise Problem("Unknown setup provider: " + p)
-    if p in ("paru", "browser") and not packages.arch():
+    if p == "paru" and not packages.arch():
         return Observation(
             id=ctx.id, status="unsupported", summary="This recipe requires Arch/pacman."
         )
@@ -126,14 +132,14 @@ def _builtin_inspect(ctx):
             )
     elif p == "browser":
         details, blocked = browser.inspect(ctx)
-        if not packages.installed(ctx, "gopass-jsonapi-git") or not shutil.which(
-            "gopass-jsonapi"
-        ):
-            details.insert(0, "Install gopass-jsonapi-git")
-        if not shutil.which("gopass"):
-            details.append("Install gopass")
-        if not shutil.which("gpg"):
-            details.append("Install gnupg")
+        arch = packages.arch()
+        for package in missing_browser_packages():
+            if not arch:
+                blocked.append("Install " + package + " with your package manager, then inspect again.")
+            elif packages.installed(ctx, package):
+                blocked.append(package + " is installed but its executable is missing from PATH. Restore the executable, then inspect again.")
+            else:
+                details.append("Install repository package " + package)
     elif p == "mail":
         components, data, pkgs, blocked = mail_info(ctx)
         if not components:
@@ -207,9 +213,7 @@ def _builtin_plan(ctx, action):
             obs.details,
         )
     if p == "browser":
-        pre = packages.pacman_step(ctx, ["gopass", "gnupg"]) + packages.aur_steps(
-            ctx, ["gopass-jsonapi-git"]
-        )
+        pre = packages.pacman_step(ctx, missing_browser_packages()) if packages.arch() else []
         return (
             pre
             + [
@@ -271,13 +275,11 @@ def _builtin_apply(ctx, step):
 
         for path, content in units.expected().items():
             replace_file(path, content, 0o600, ctx)
-        return require(
-            ctx.run(
-                [Path.home() / ".local/bin/cq_maintenance", "setup"],
-                foreground=True,
-                timeout=60,
-            )
-        )
+        require(ctx.run(["systemctl", "--user", "daemon-reload"], foreground=True))
+        return require(ctx.run(
+            ["systemctl", "--user", "enable", "--now", "cq-maintenance.timer"],
+            foreground=True, timeout=60,
+        ))
     if step.kind == "mail":
         require(
             ctx.run(

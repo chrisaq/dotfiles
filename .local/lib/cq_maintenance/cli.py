@@ -7,7 +7,7 @@ from rich.prompt import Prompt,Confirm
 from rich.text import Text
 from .config import load,config_path,DEFAULTS,toggle
 from .model import Settings
-from .util import Problem,run,require,atomic_text
+from .util import Problem,run,require
 
 from .guide import QUICKSTART
 
@@ -189,19 +189,30 @@ def menu():
         subprocess.Popen(settings.terminal+[str(Path.home()/'.local/bin/cq_maintenance'),*selected],start_new_session=True)
 
 @app.command()
-def setup():
-    """Install/enable only the monitoring timer. Never repairs other services."""
-    load()
-    from .provision.units import directory as unit_directory,expected
-    directory=unit_directory();directory.mkdir(parents=True,exist_ok=True)
-    files={path.name:content for path,content in expected().items()}
-    for name,content in files.items():
-        path=directory/name
-        if path.is_symlink() or path.exists() and not path.read_text().startswith('# Managed by cq_maintenance setup.\n'):raise Problem('Refusing to replace an unrelated '+name)
-    for name,content in files.items():atomic_text(directory/name,content)
-    require(run(['systemctl','--user','daemon-reload']))
-    require(run(['systemctl','--user','enable','--now','cq-maintenance.timer']))
-    console.print('Monitoring enabled. Existing sync schedules are unchanged.')
+def setup(
+    id: str | None = typer.Argument(None, help="Setup item to preview, such as gopass-jsonapi."),
+    apply_changes: bool = typer.Option(False, "--apply", help="Apply the selected item's reviewed plan."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip the plan confirmation with --apply."),
+):
+    """Open machine setup, preview one item, or apply and verify its repair."""
+    if apply_changes and not id:
+        raise typer.BadParameter("--apply requires a setup item ID")
+    if yes and not apply_changes:
+        raise typer.BadParameter("--yes requires --apply")
+    if id:
+        if apply_changes:
+            setup_apply(id, yes=yes, expected_plan=None)
+        else:
+            result = setup_plan(id, json_output=False)
+            if result.steps and not result.blockers:
+                console.print(Text(f"Apply with cq_maintenance setup {id} --apply"))
+        return
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        from .dashboard import MaintenanceApp
+        MaintenanceApp(view="setup").run()
+    else:
+        setup_status(json_output=False)
+        console.print("Run cq_maintenance setup ITEM to preview a repair.")
 
 @app.command('setup-status')
 def setup_status(id:str|None=typer.Argument(None),json_output:bool=typer.Option(False,'--json')):
@@ -221,6 +232,7 @@ def setup_plan(id:str,action:str='apply',json_output:bool=typer.Option(False,'--
     result=plan(id,action)
     if json_output:print(result.model_dump_json(indent=2))
     else:show_setup_plan(result)
+    return result
 
 def show_setup_plan(result):
     console.print(Text('Setup '+result.id+' · '+result.action))
@@ -242,7 +254,9 @@ def setup_apply(id:str,action:str='apply',dry_run:bool=False,yes:bool=typer.Opti
     if dry_run:return
     if result.blockers:raise Problem('Resolve the listed blockers, then re-plan.')
     if not result.steps:return
-    if not yes and not Confirm.ask('Apply this setup dependency plan?',default=False):return
+    if not yes and not Confirm.ask('Apply this setup dependency plan?',default=False):
+        console.print('Setup cancelled.')
+        raise typer.Exit(1)
     outcome=apply(result,lambda text:Confirm.ask(text,default=False),lambda text:console.print(Text(text)))
     console.print(Text(outcome.id+': '+outcome.status))
 

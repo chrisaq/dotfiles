@@ -100,8 +100,12 @@ class ReviewUITests(unittest.IsolatedAsyncioTestCase):
             await pilot.click("#ur-restart")
             await pilot.pause()
             self.assertIsInstance(app.screen, ConfirmAction)
-            await pilot.click("#cancel")
+            await pilot.press("q")
             await pilot.pause()
+            self.assertIs(app.screen, screen)
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertNotIsInstance(app.screen, UnitReview)
             restart.assert_not_called()
             launch.assert_not_called()
 

@@ -28,8 +28,8 @@ class UnitReview(ModalScreen):
     #ur-buttons Button {width:1fr; min-width:12; margin-right:1;}
     """
     BINDINGS = [
-        Binding("escape", "close", "Back", priority=True),
-        Binding("ctrl+r", "refresh", "Refresh", priority=True),
+        Binding("escape,q", "close", "Back", priority=True),
+        Binding("r,ctrl+r", "refresh", "Refresh", priority=True),
     ]
 
     def __init__(self, id, config):
@@ -63,7 +63,7 @@ class UnitReview(ModalScreen):
                     disabled=True,
                 )
                 yield Button("Unlock & sync", id="ur-repair", disabled=True)
-                yield Button("Back", id="ur-close")
+                yield Button("Back (Esc / q)", id="ur-close")
 
     def on_mount(self):
         self.query_one("#ur-units", DataTable).add_columns("Scope", "Failed unit")

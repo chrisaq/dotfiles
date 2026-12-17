@@ -8,12 +8,12 @@ from textual.widgets import Button, Markdown, Static
 QUICKSTART = """First time on a machine:
 
 1. Restore dotfiles/private configuration and choose relevant checks.
-2. Run cq_maintenance setup to enable the monitoring timer.
-3. Run cq_maintenance tui --view setup to inspect and apply each needed setup item.
+2. Run cq_maintenance setup to inspect the machine setup checklist.
+3. Apply the maintenance item for monitoring, then repair the applications you use.
 4. Run cq_maintenance check --all, then review remaining warnings.
 
 Run cq_maintenance guide for the full startup guide. No arguments opens the dashboard;
-press ? for this guide or t for Setup. With no terminal, no arguments prints the guide.
+press ? for this guide or t for Setup. Esc or q goes back, and quits from the dashboard.
 """
 
 GUIDE = """# cq_maintenance · First machine setup
@@ -42,26 +42,22 @@ These are examples: disable only services this machine does not use. Setup has
 its own Enable/disable control. Its checklist is hidden from Waybar by default;
 enabled health checks still report problems.
 
-## 2. Start monitoring
+## 2. Open Setup and start monitoring
 
 ```sh
 cq_maintenance setup
 ```
 
-This generates the monitoring service/timer and enables it for your user.
-The timer collects observations about once a minute. This command does not
-initialize mail, install packages or sync your services. It is safe to rerun.
+Select **maintenance** and use **Apply repair** to enable the monitoring timer.
+The timer collects observations about once a minute. From the command line,
+the equivalent is `cq_maintenance setup maintenance --apply`.
 
 ## 3. Inspect and apply setup for the services you use
 
-```sh
-cq_maintenance tui --view setup
-```
-
-Choose an item. Read its readiness and dependency plan. For items that need
-attention, use **Preview plan**, then **Apply selected**, review the terminal
-confirmation and any package/build prompts. Resolve listed blockers and Inspect
-again. **Ready** means its setup checks pass.
+Select an item to see its diagnosis and repair plan. Use **Apply repair** or
+press `a` to review and run the plan. Setup inspects the result after applying.
+If the plan is blocked, follow the listed instructions and press `r` to inspect again.
+**Ready** means the item's setup checks pass. Use `Esc` or `q` to go back.
 
 - **maintenance**: monitor units and timer (the same setup as step 2).
 - **mail**: generate mail/contact configuration and start the timers required by
@@ -80,8 +76,8 @@ Prefer commands? Inspect all items, then preview/apply one by its ID:
 
 ```sh
 cq_maintenance setup-status
-cq_maintenance setup-plan mail
-cq_maintenance setup-apply mail
+cq_maintenance setup gopass-jsonapi
+cq_maintenance setup gopass-jsonapi --apply
 ```
 
 Repeat the last two commands for each relevant item that needs setup. Do not
@@ -138,8 +134,7 @@ class StartupGuide(ModalScreen[bool]):
     #guide-actions {height:3; padding:0 1;}
     #guide-actions Button {margin-right:1; min-width:14;}
     """
-    BINDINGS = [Binding('escape', 'close', 'Dashboard', priority=True),
-                Binding('q', 'close', 'Dashboard', priority=True)]
+    BINDINGS = [Binding('escape,q', 'close', 'Back', priority=True)]
 
     def compose(self):
         yield Static('cq_maintenance · Startup guide', id='guide-title')
@@ -147,7 +142,7 @@ class StartupGuide(ModalScreen[bool]):
             yield Markdown(GUIDE)
         with Horizontal(id='guide-actions'):
             yield Button('Open Setup', id='guide-setup', variant='primary')
-            yield Button('Dashboard', id='guide-close')
+            yield Button('Back (Esc / q)', id='guide-close')
 
     @on(Button.Pressed)
     def pressed(self, event):
