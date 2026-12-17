@@ -99,7 +99,8 @@ class SetupTests(unittest.TestCase):
         self.assertIn("# custom comment", wrapper.read_text())
         self.assertEqual(wrapper.stat().st_mode & 0o777, 0o700)
         self.assertEqual(
-            json.loads(manifest.read_text())["allowed_extensions"], ["my-extension"]
+            json.loads(manifest.read_text())["allowed_extensions"],
+            ["my-extension", *browser.FIREFOX_IDS],
         )
         self.assertTrue(json.loads(manifest.read_text())["custom"])
         self.assertEqual(
@@ -112,6 +113,37 @@ class SetupTests(unittest.TestCase):
         self.assertTrue(
             all(str(c.args[0][0]) == "sh" for c in self.ctx.run.call_args_list)
         )
+
+    def test_browser_upgrades_legacy_wrapper_exec_and_adds_missing_allowlist_ids(self):
+        _, wrapper, manifest = self.fixture()
+        wrapper.write_text(
+            "#!/bin/sh\n# custom comment\n/usr/bin/gopass-jsonapi listen\n\nexit $?\n"
+        )
+        wrapper.chmod(0o700)
+        manifest.write_text(
+            json.dumps(
+                {
+                    "name": "com.justwatch.gopass",
+                    "type": "stdio",
+                    "path": str(wrapper),
+                    "allowed_extensions": [browser.FIREFOX_IDS[0]],
+                }
+            )
+        )
+        details, blockers = browser.inspect(self.ctx)
+        self.assertFalse(blockers)
+        self.assertTrue(any("Update native-messaging wrapper" in d for d in details))
+        self.assertTrue(any("allowlist" in d for d in details))
+        browser.apply(self.ctx)
+        text = wrapper.read_text()
+        self.assertIn("# custom comment", text)
+        self.assertIn("exec /usr/bin/gopass-jsonapi listen", text)
+        self.assertNotIn("exit $?", text)
+        self.assertEqual(
+            json.loads(manifest.read_text())["allowed_extensions"],
+            list(browser.FIREFOX_IDS),
+        )
+        self.assertEqual(browser.inspect(self.ctx), ([], []))
 
     def test_inspection_never_configures_installs_or_decrypts(self):
         self.fixture()
@@ -146,9 +178,11 @@ class SetupTests(unittest.TestCase):
         )
         for name, path in targets:
             data = json.loads(path.read_text())
-            key, extension = browser.allowlist(name)
+            key, extensions = browser.allowlist(name)
             self.assertEqual(data["path"], str(wrapper))
-            self.assertEqual(data[key], [extension])
+            self.assertEqual(data[key], extensions)
+            if name == "firefox":
+                self.assertIn("puente@elpasaporte.github.io", data[key])
 
     def test_symlink_and_stale_file_refused(self):
         self.fixture()
