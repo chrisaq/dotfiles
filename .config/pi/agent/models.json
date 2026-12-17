@@ -60,8 +60,19 @@
             "xhigh": "xhigh"
           },
           "input": [
-            "text"
+            "text",
+            "image"
           ],
+          "inputLimits": {
+            "images": {
+              "resize": {
+                "maxWidth": 1920,
+                "maxHeight": 1920,
+                "maxBytes": 4718592,
+                "jpegQuality": 80
+              }
+            }
+          },
           "contextWindow": 131072
         }
       ]

@@ -24,3 +24,4 @@
 ZDOTDIR=$HOME/.config/zsh
 # zshenv holds core environment variable exports (XDG_*, PATH, etc)
 . $ZDOTDIR/zshenv
+. "$HOME/.rokit/env"
