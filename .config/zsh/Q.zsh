@@ -22,477 +22,317 @@
 # Extra fzf options, appended LAST so they override the built-ins (fzf: later wins).
 # The built-ins already set --ansi --delimiter --with-nth --nth --layout --border
 # (plus --preview when Q_ENABLE_PREVIEW=1), so leave this empty unless you want to
-# override something. NOTE: the old default here was silently ignored entirely.
+# override something.
 : "${Q_FZF_OPTS:=}"
 
-# 1 = show the preview pane. (Documented before, but never actually wired up.)
+# 1 = show the preview pane.
 : "${Q_ENABLE_PREVIEW:=1}"
 # How many source lines the preview shows before truncating.
 : "${Q_PREVIEW_LINES:=48}"
 
-# ---------------------------------------------------------------------------
-# TODO — considered, deferred (raise again if wanted)
-#
-# 1. Buffer template UX (Q_widget)
-#    Currently selects `cq_foo ` (name + trailing space) and prints the usage
-#    string as a separate zle message. Alternative: insert the full usage
-#    template, e.g. `cq_env_arg <file>`, so placeholders land in the buffer and
-#    can be edited in place. Needs a decision on whether placeholders should be
-#    auto-selected (zle -I / region highlight) so typing replaces them.
-#
-# 2. On-disk index cache
-#    Index build is ~20ms and the preview cache adds ~5-10ms, so this is NOT
-#    currently worth the invalidation complexity. Revisit only if the entry count
-#    grows into the hundreds. Sketch: serialise Q_IDX_* to
-#    ${XDG_CACHE_HOME:-~/.cache}/q/index.zsh (a zsh-sourceable assoc-array dump),
-#    and invalidate on the newest mtime of any scanned dir plus a hash of the
-#    cq_* function-name list (functions live in the running shell, so their
-#    mtimes don't exist — the name list is the only cheap signal).
-#
-# 3. Palette naming for scripts with extensions
-#    cq_sys_status.py indexes as "cq_sys_status.py" — the extension shows up in
-#    the picker. Dropping .py from the filename would give a cleaner entry.
-# ---------------------------------------------------------------------------
-
-# ----------------------------
-# Helpers (NO exit, only return)
-# ----------------------------
-Q_has() { command -v -- "$1" >/dev/null 2>&1; }
-Q_err() { print -r -- "Q: $*" >&2; }
-Q_die() { Q_err "$*"; return 1; }
-
-Q_trim() {
-  local s="$1"
-  s="${s#"${s%%[![:space:]]*}"}"
-  s="${s%"${s##*[![:space:]]}"}"
-  print -r -- "$s"
-}
-Q_lower() { print -r -- "${(L)1}"; }
+Q_err() { print -ru2 -- "Q: $*" }
 
 Q_help() {
   cat <<'EOF'
-Q — cq_* command palette with metadata parsing and fzf (source-safe).
+Q [--] [ARGS...]             Pick a command. Options stop at the first argument.
+Q --select NAME [--] [ARGS...]  Select without the picker.
+  #:no-args: true runs immediately with ARGS. Otherwise Q prepares an
+  editable shell command with quoted ARGS and displays usage separately.
+  Typed interactive Q queues the command. --select and noninteractive Q
+  print it to stdout with usage on stderr. Ctrl+Q saves an unfinished
+  line for the next prompt and puts the new command in the editor.
 
-USAGE
-  Q [ARGS...]
-    Open fzf picker, then:
-      - if #:no-args:true => execute selected command with ARGS...
-      - else              => print template "name usage" (or "name ") to stdout
-
-TESTING / SUBCOMMANDS
-  Q --help
-  Q --parse-function NAME
-  Q --parse-file PATH
-  Q --collect-functions
-  Q --collect-scripts
-  Q --dump-index
-  Q --doctor                  # report entries with missing/incomplete metadata
-  Q --dump-fzf-input
-  Q --select NAME -- [ARGS...]
-  Q --test
-
-  Q_ENABLE_PREVIEW    1 shows the source preview pane (default: 1)
-  Q_PREVIEW_LINES     source lines shown before truncating (default: 48)
-
-ENV
-  Q_PREFIX            default: cq_
-  Q_EXTRA_DIRS        colon-separated extra dirs scanned for scripts
-  Q_ENABLE_PREVIEW    1 enables preview (only works if this file is also executable; see notes)
-  Q_FZF_CMD           default: fzf
-  Q_FZF_OPTS          default includes two-column display + matching across both columns
-
-NOTES
-  - To see interactive cq_* functions, SOURCE this file from your zshrc.
-  - Q_widget (optional) inserts Q's template output into the command line BUFFER.
+Q --parse-file PATH | --parse-function NAME   Print desc, usage, no_args
+Q --collect-functions | --collect-scripts     List candidates
+Q --dump-index | --dump-fzf-input             Show resolved entries
+Q --explain NAME                              Show winner and shadowed paths
+Q --doctor [--strict]                         Warn about headers and conflicts
+                                              (--strict fails on warnings)
+Q --test | --help
+Use leading #:desc:, #:usage:, #:no-args: headers before any code.
+In functions use : "#:desc: text" etc. Missing or invalid flags mean edit.
+Functions win, then PATH order, then Q_EXTRA_DIRS (colon-separated).
+Q_PREFIX=cq_  Q_FZF_CMD=fzf  Q_FZF_OPTS='' (additional picker options)
+Q_ENABLE_PREVIEW=1  Q_PREVIEW_LINES=48  Q_DEFAULT_PLACEHOLDER='(no description)'
+Q_DESC_JOIN joins descriptions. Q_META_JOIN separates description and usage.
 EOF
 }
 
-# ----------------------------
-# Metadata parsing
-# ----------------------------
-# The parser lands its results in these globals rather than printing key=value
-# lines that the caller then re-splits. Together with fork-free trimming this
-# removed ~2 forks per header line: index build went 294ms -> 11ms (71 entries).
-#   Q_P_DESC / Q_P_USAGE / Q_P_NO_ARGS
-typeset -g Q_P_DESC="" Q_P_USAGE="" Q_P_NO_ARGS=""
-
+# Parser outputs are dynamically scoped to the current invocation.
 Q_parse_text() {
   emulate -L zsh
-  Q_P_DESC=""; Q_P_USAGE=""; Q_P_NO_ARGS=""
-
-  local -a _q_desc=()
-  local raw line key val payload out part
-  local -a _q_lines; _q_lines=("${(@f)1}")
-
-  for raw in "${_q_lines[@]}"; do
-    # trim in pure zsh (no $(Q_trim ...) subshell)
+  local raw line key val quote
+  local -i ended=0
+  Q_P_DESC='' Q_P_USAGE='' Q_P_NO_ARGS='' Q_P_WARN=''
+  for raw in "${(@f)1}"; do
     line="${raw#"${raw%%[![:space:]]*}"}"
     line="${line%"${line##*[![:space:]]}"}"
-    [[ -z "$line" ]] && continue
-
-    # Function metadata is written as a no-op so the comment is also *data* at
-    # runtime, e.g.   : "#:desc: ..."   — unwrap the quoted payload.
-    if [[ "$line" == :\ * && "$line" == *"#:"* ]]; then
-      payload=""
-      if [[ "$line" == *\"*\"* ]]; then
-        payload="${line#*\"}"; payload="${payload%%\"*}"
-      elif [[ "$line" == *\'*\'* ]]; then
-        payload="${line#*\'}"; payload="${payload%%\'*}"
-      fi
-      if [[ -n "$payload" ]]; then
-        line="${payload#"${payload%%[![:space:]]*}"}"
-        line="${line%"${line##*[![:space:]]}"}"
+    [[ -z $line ]] && continue
+    if [[ $line == :[[:space:]]* ]]; then
+      line=${line#:}
+      line=${line#"${line%%[![:space:]]*}"}
+      quote=$line[1]
+      if [[ ($quote == \" || $quote == \') && $line[-1] == $quote ]]; then
+        line=$line[2,-2]
+        line=${line#"${line%%[![:space:]]*}"}
+      else
+        line=:
       fi
     fi
-
-    # Plain comments are ignored, but we keep scanning the header.
-    [[ "$line" == \#* && "$line" != \#:* ]] && continue
-
-    # First line that is neither a comment nor a tag ends the header.
-    [[ "$line" != \#:* ]] && break
-
-    key="${line#\#:}"; key="${key%%:*}"
-    val="${line#\#:${key}:}"
-    val="${val#"${val%%[![:space:]]*}"}"; val="${val%"${val##*[![:space:]]}"}"
-
-    case "$key" in
-      desc)    _q_desc+=("$val") ;;
-      usage)   Q_P_USAGE="$val" ;;
-      no-args) case "${(L)val}" in
-                 1|true|yes|y|on) Q_P_NO_ARGS="true" ;;
-                 *)               Q_P_NO_ARGS="false" ;;
-               esac ;;
+    if [[ $line != \#* ]]; then
+      [[ $q_mode == doctor ]] || break
+      ended=1
+      continue
+    fi
+    [[ $line == \#:* ]] || continue
+    if (( ended )); then Q_P_WARN+='misplaced header; '; continue; fi
+    line=${line#\#:}
+    key=${line%%:*}
+    if [[ -z $key || $line != *:* ]]; then Q_P_WARN+='malformed tag; '; continue; fi
+    val=${line#*:}
+    val=${val#"${val%%[![:space:]]*}"}
+    val=${val%"${val##*[![:space:]]}"}
+    case $key in
+      desc) [[ -z $val ]] || Q_P_DESC+="${Q_P_DESC:+$Q_DESC_JOIN}$val" ;;
+      usage) Q_P_USAGE=$val ;;
+      no-args)
+        case ${(L)val} in
+          1|true|yes|y|on) Q_P_NO_ARGS=true ;;
+          0|false|no|n|off) Q_P_NO_ARGS=false ;;
+          *) Q_P_WARN+='invalid no-args; '; Q_P_NO_ARGS=false ;;
+        esac ;;
+      *) Q_P_WARN+="unknown tag $key; " ;;
     esac
   done
-
-  # zsh does NOT expand parameters inside (j.…) flags, so join by hand.
-  out=""
-  for part in "${_q_desc[@]}"; do
-    [[ -z "$part" ]] && continue
-    if [[ -z "$out" ]]; then out="$part"; else out+="${Q_DESC_JOIN}${part}"; fi
-  done
-  Q_P_DESC="$out"
+  [[ $Q_P_WARN != *'invalid no-args;'* ]] || Q_P_NO_ARGS=false
+  return 0
 }
 
 Q_parse_metadata_from_file() {
-  local path="$1"
-  [[ -r "$path" ]] || return 1
-  Q_parse_text "$(< "$path")"
-  return 0
+  local file=$1 line header=''
+  [[ -f $file && -r $file ]] || return 1
+  if [[ $q_mode == doctor ]]; then
+    header=$(<"$file") || return 1
+  else
+    while IFS= read -r line || [[ -n $line ]]; do
+      case ${line#"${line%%[![:space:]]*}"} in
+        ''|'#'*|':'[[:space:]]*) header+="$line"$'\n' ;;
+        *) break ;;
+      esac
+    done < "$file" || return 1
+  fi
+  Q_parse_text "$header"
 }
 
 Q_parse_metadata_from_function() {
-  local fn="$1"
-  [[ -n "${functions[$fn]:-}" ]] || return 1
-  # NOTE: unlike `typeset -f`, ${functions[name]} already OMITS the
-  # "name () {" signature line — do not head-strip it or the first
-  # metadata line (desc) gets thrown away.
-  Q_parse_text "${functions[$fn]}"
-  return 0
+  (( $+functions[$1] )) || return 1
+  Q_parse_text "$functions[$1]"
 }
 
-# Legacy stdin-compatible API (kept for tests / external use).
+Q_print_metadata() {
+  print -rl -- "desc=$Q_P_DESC" "usage=$Q_P_USAGE" "no_args=$Q_P_NO_ARGS"
+}
+
 Q_parse_metadata_from_lines() {
-  local _t; _t="$(cat)"
-  Q_parse_text "$_t"
-  print -r -- "desc=$Q_P_DESC"
-  print -r -- "usage=$Q_P_USAGE"
-  print -r -- "no_args=$Q_P_NO_ARGS"
+  emulate -L zsh
+  local Q_P_DESC Q_P_USAGE Q_P_NO_ARGS Q_P_WARN q_mode
+  Q_parse_text "$(cat)"
+  Q_print_metadata
 }
 
-# ----------------------------
-# Discovery (unit-testable)
-# ----------------------------
-Q_collect_functions() {
-  local -a names; names=(${(k)functions})
-  local fn
-  for fn in "${names[@]}"; do
-    [[ "$fn" == ${Q_PREFIX}* ]] && print -r -- "$fn"
-  done
-}
-
-Q_collect_script_paths() {
-  local -a dirs; dirs=(${(s/:/)PATH})
-  [[ -n "$Q_EXTRA_DIRS" ]] && dirs+=(${(s/:/)Q_EXTRA_DIRS})
-
-  local -A seen=()
-  local dir p
-  for dir in "${dirs[@]}"; do
-    [[ -d "$dir" ]] || continue
-    local -a cands; cands=("$dir"/${Q_PREFIX}*(N))
-    for p in "${cands[@]}"; do
-      [[ -f "$p" && -x "$p" ]] || continue
-      [[ -n "${seen[$p]:-}" ]] && continue
-      seen[$p]=1
-      print -r -- "$p"
-    done
-  done
-}
-
-# ----------------------------
-# Index storage
-# ----------------------------
-typeset -gA Q_IDX_source_type Q_IDX_source_path Q_IDX_desc Q_IDX_usage Q_IDX_no_args
-Q_index_reset() { Q_IDX_source_type=(); Q_IDX_source_path=(); Q_IDX_desc=(); Q_IDX_usage=(); Q_IDX_no_args=(); }
-
-Q_index_put() {
-  local n="$1" t="$2" p="$3" d="$4" u="$5" na="$6"
-  Q_IDX_source_type[$n]="$t"
-  Q_IDX_source_path[$n]="$p"
-  Q_IDX_desc[$n]="$d"
-  Q_IDX_usage[$n]="$u"
-  Q_IDX_no_args[$n]="$na"
+# First candidate wins. Keep the symlink basename (some scripts use $0).
+Q_register() {
+  local n=$1 kind=$2 src=$3
+  if (( $+Q_IDX_source_type[$n] )); then
+    q_shadow[$n]+=$'\n'"  $src"
+    return 0
+  fi
+  if [[ $kind == script ]]; then
+    Q_parse_metadata_from_file "$src" || {
+      Q_P_DESC='' Q_P_USAGE='' Q_P_NO_ARGS='' Q_P_WARN='unreadable source'
+    }
+  else
+    Q_parse_metadata_from_function "$n" || return 1
+  fi
+  Q_IDX_source_type[$n]=$kind
+  Q_IDX_source_path[$n]=$src
+  Q_IDX_desc[$n]=$Q_P_DESC
+  Q_IDX_usage[$n]=$Q_P_USAGE
+  Q_IDX_no_args[$n]=$Q_P_NO_ARGS
+  q_action[$n]='Edit command'
+  [[ $Q_P_NO_ARGS == true ]] && q_action[$n]='Run immediately'
+  q_warn[$n]=$Q_P_WARN
 }
 
 Q_build_index() {
-  Q_index_reset
-
-  local sp fn
-
-  # scripts first
-  while IFS= read -r sp; do
-    Q_parse_metadata_from_file "$sp" 2>/dev/null || continue
-    Q_index_put "${sp:t}" "script" "$sp" "$Q_P_DESC" "$Q_P_USAGE" "$Q_P_NO_ARGS"
-  done < <(Q_collect_script_paths)
-
-  # functions override scripts (iterate the hash directly — no fork)
-  for fn in ${(k)functions}; do
-    [[ "$fn" == ${Q_PREFIX}* ]] || continue
-    Q_parse_metadata_from_function "$fn" 2>/dev/null || continue
-    Q_index_put "$fn" "function" "<function>" "$Q_P_DESC" "$Q_P_USAGE" "$Q_P_NO_ARGS"
+  local n dir p first
+  local -A seen
+  local -a dirs
+  if [[ $q_mode != scripts ]]; then
+    for n in ${(k)functions}; do
+      [[ $n == "$Q_PREFIX"* ]] || continue
+      if [[ $q_mode == functions ]]; then print -r -- "$n"
+      else Q_register "$n" function '<function>'; fi
+    done
+  fi
+  [[ $q_mode != functions ]] || return 0
+  dirs=("${path[@]}")
+  [[ -z $Q_EXTRA_DIRS ]] || dirs+=(${(s/:/)Q_EXTRA_DIRS})
+  for dir in "${dirs[@]}"; do
+    dir=${dir:-.}
+    dir=${dir:a}
+    [[ -d $dir && -z ${seen[$dir]} ]] || continue
+    seen[$dir]=1
+    for p in "$dir"/"$Q_PREFIX"*(N); do
+      [[ -f $p ]] || continue
+      case $p in *.bak|*.old|*.orig|*'~'|*-back) continue ;; esac
+      if [[ ! -x $p ]]; then
+        if [[ $q_mode == doctor && -r $p ]]; then
+          first=''
+          IFS= read -r first < "$p" || :
+          [[ $first == '#!'* || $p == *.(sh|zsh|bash|py|pl|rb) ]] && q_orphans+=("$p")
+        fi
+        continue
+      fi
+      if [[ $q_mode == scripts ]]; then print -r -- "$p"
+      else Q_register "${p:t}" script "$p"; fi
+    done
   done
-
+  q_names=("${(@ok)Q_IDX_source_type}")
   return 0
 }
 
-
-Q_dump_index() {
-  Q_build_index || return 1
-  local name
-  for name in ${(on)${(k)Q_IDX_source_type}}; do
-    print -r -- "$name | ${Q_IDX_source_type[$name]} | no-args=${Q_IDX_no_args[$name]} | desc=${Q_IDX_desc[$name]} | usage=${Q_IDX_usage[$name]} | src=${Q_IDX_source_path[$name]}"
-  done
-}
-
-# Reports entries with missing/incomplete metadata, plus cq_* files that are
-# invisible to Q because they are not executable.
 Q_doctor() {
-  Q_build_index || return 1
-
-  local name missing any=0
-  local -a no_desc=() no_usage=() no_noargs=()
-
-  for name in ${(on)${(k)Q_IDX_source_type}}; do
-    [[ -n "${Q_IDX_desc[$name]}"    ]] || no_desc+=("$name")
-    [[ -n "${Q_IDX_usage[$name]}"   ]] || no_usage+=("$name")
-    [[ -n "${Q_IDX_no_args[$name]}" ]] || no_noargs+=("$name")
-  done
-
-  _q_doctor_group "missing #:desc:"    "${no_desc[@]}"
-  _q_doctor_group "missing #:usage:"   "${no_usage[@]}"
-  _q_doctor_group "missing #:no-args:" "${no_noargs[@]}"
-
-  # cq_* files sitting in a scanned dir but not executable -> never indexed
-  local -a dirs; dirs=(${(s/:/)PATH})
-  [[ -n "$Q_EXTRA_DIRS" ]] && dirs+=(${(s/:/)Q_EXTRA_DIRS})
-  local -a orphan=()
-  local dir p base
-  for dir in "${dirs[@]}"; do
-    [[ -d "$dir" ]] || continue
-    for p in "$dir"/${Q_PREFIX}*(N); do
-      [[ -f "$p" && ! -x "$p" ]] || continue
-      orphan+=("$p")
-    done
-  done
-  _q_doctor_group "not executable (invisible to Q):" "${orphan[@]}"
-
-  print -r -- ""
-  print -r -- "indexed entries: ${#Q_IDX_source_type}"
-  if (( ${#no_desc} + ${#no_usage} + ${#no_noargs} == 0 && ${#orphan} == 0 )); then
-    print -r -- "✅ all metadata complete"
-  else
-    print -r -- "⚠️  some entries need headers — see above"
-  fi
-}
-
-_q_doctor_group() {
-  local label="$1"; shift
-  (( $# > 0 )) || return 0
-  print -r -- "$label"
-  local x
-  for x in "$@"; do print -r -- "  - $x"; done
-}
-
-# ----------------------------
-# fzf input + selection
-# ----------------------------
-Q_build_fzf_lines() {
-  local dim=$'\e[90m'
-  local reset=$'\e[0m'
-
-  local name desc usage search
-  for name in ${(on)${(k)Q_IDX_source_type}}; do
-    desc="${Q_IDX_desc[$name]}"
-    usage="${Q_IDX_usage[$name]}"
-
-    search=""
-    if [[ -n "$desc" && -n "$usage" ]]; then
-      search="${desc}${Q_META_JOIN}${usage}"
-    elif [[ -n "$desc" ]]; then
-      search="$desc"
-    elif [[ -n "$usage" ]]; then
-      search="$usage"
+  local n
+  local -i warnings=0
+  for n in "${q_names[@]}"; do
+    [[ -n $Q_IDX_desc[$n] ]] || q_warn[$n]+='missing #:desc:; '
+    [[ -n $Q_IDX_usage[$n] ]] || q_warn[$n]+='missing #:usage:; '
+    [[ -n $Q_IDX_no_args[$n] ]] || q_warn[$n]+='missing #:no-args:; '
+    [[ -z $q_shadow[$n] ]] || q_warn[$n]+="shadowed:$q_shadow[$n]"
+    if [[ -n $q_warn[$n] ]]; then
+      print -r -- "$n: ${q_warn[$n]%; }"
+      warnings=1
     fi
+  done
+  for n in "${q_orphans[@]}"; do
+    print -r -- "not executable: $n"
+    warnings=1
+  done
+  print -r -- "indexed entries: $#q_names"
+  (( !warnings || !q_strict ))
+}
 
-    # name<TAB><dim>metadata<reset><NL>
-    # adding spaces to move metadata away from command name for better visibility
-    printf '%s\t        %s%s%s\n' "$name" "$dim" "$search" "$reset"
+Q_build_fzf_lines() {
+  local n meta usage
+  local -i id=0
+  for n in "${q_names[@]}"; do
+    meta=$Q_IDX_desc[$n]
+    usage=$Q_IDX_usage[$n]
+    [[ -z $usage ]] || meta+="${meta:+$Q_META_JOIN}$usage"
+    printf '%s\t        \033[90m%s\033[0m\t%d\n' "${n//[[:cntrl:]]/ }" "${meta//[[:cntrl:]]/ }" $((++id)) || return 1
   done
 }
 
-Q_dump_fzf_input() {
-  Q_build_index || return 1
-  Q_build_fzf_lines
-}
-
-Q_command_template_for() {
-  local name="$1"
-  print -r -- "$name "
-}
-
-Q_usage_for() {
-  local name="$1"
-  print -r -- "${Q_IDX_usage[$name]:-}"
-}
-
-Q_execute_or_template() {
-  local name="$1"; shift
-  [[ -n "${Q_IDX_source_type[$name]:-}" ]] || return 1
-
-  # Only treat literal "true" as true
-  local no_args="${Q_IDX_no_args[$name]:-false}"
-  if [[ "$no_args" == "true" ]]; then
-    "$name" "$@"
-    return $?
-  fi
-
-  Q_command_template_for "$name"
-}
-
-# Builds a temp DIR holding:
-#   index.tsv  name \t type \t desc \t usage \t no_args \t source_path
-#   f/<name>   dumped body, for function entries only (a /bin/sh preview cannot
-#              see zsh functions, so they have to be materialised on disk)
-# Scripts point straight at their real file — nothing is copied.
+# The preview reads data, never shell code from the selected command.
 Q_make_preview_cache() {
-  local dir; dir="$(mktemp -d -t qprev.XXXXXX)" || return 1
-  local name src
-  local -a fns; fns=()
-
-  local n t
-  for n in ${(on)${(k)Q_IDX_source_type}}; do
-    t="${Q_IDX_source_type[$n]}"
-    if [[ "$t" == "function" ]]; then fns+=("$n"); fi
+  local n src id=0
+  for n in "${q_names[@]}"; do
+    (( ++id ))
+    src=$Q_IDX_source_path[$n]
+    if [[ $src == *$'\n'* ]]; then src='<unsupported multiline path>'; fi
+    if [[ $Q_IDX_source_type[$n] == function ]]; then
+      print -r -- "$functions[$n]" > "$cache/$id.fn" || return 1
+    fi
+    {
+      print -r -- "$src"
+      print -r -- "$n ($Q_IDX_source_type[$n])  Action: $q_action[$n]"
+      print -r -- "${Q_IDX_desc[$n]:-$Q_DEFAULT_PLACEHOLDER}"
+      print -r -- "${Q_IDX_usage[$n]:-(no usage)}"
+      print -r -- "──── $src ────"
+    } > "$cache/$id" || return 1
   done
-
-  if (( ${#fns} )); then
-    mkdir -p "$dir/f" 2>/dev/null || true
-    for name in "${fns[@]}"; do
-      print -r -- "${functions[$name]}" >| "$dir/f/$name" 2>/dev/null || true
-    done
-  fi
-
-  {
-    for name in ${(on)${(k)Q_IDX_source_type}}; do
-      if [[ "${Q_IDX_source_type[$name]}" == "function" ]]; then
-        src="$dir/f/$name"
-      else
-        src="${Q_IDX_source_path[$name]}"
-      fi
-      print -r -- \
-        "$name"$'\t'"${Q_IDX_source_type[$name]}"$'\t'"${Q_IDX_desc[$name]}"$'\t'"${Q_IDX_usage[$name]}"$'\t'"${Q_IDX_no_args[$name]}"$'\t'"$src"
-    done
-  } >| "$dir/index.tsv"
-
-  print -r -- "$dir"
+  cat > "$cache/show" <<'PREVIEW'
+dir=$1 id=$2 max=$3
+case $id in ''|*[!0-9]*) exit 1 ;; esac
+{
+  IFS= read -r src || exit 1
+  while IFS= read -r line; do printf '%s\n' "$line"; done
+} < "$dir/$id"
+if [ -f "$dir/$id.fn" ]; then src=$dir/$id.fn; fi
+if [ -f "$src" ] && [ -r "$src" ]; then
+  awk -v max="$max" 'NR>max {print "… truncated"; exit} {print}' "$src"
+else
+  printf '%s\n' '(source not readable)'
+fi
+PREVIEW
 }
 
 Q_run_fzf() {
-  Q_has "$Q_FZF_CMD" || return 1
-
-  local cachedir="" pscript=""
+  local cache='' chosen id rc=0
   local -a opts
-  opts=(
-    --ansi
-    --delimiter $'\t'
-    --with-nth 1,2
-    --nth 1,2
-    --layout reverse
-    --border
-  )
-
-  # Preview is opt-in and costs temp files, so only build it when asked.
-  case "${(L)Q_ENABLE_PREVIEW}" in
-    1|true|yes|on)
-      cachedir="$(Q_make_preview_cache)" || return 1
-      pscript="$(mktemp -t q-preview-cmd.XXXXXX)" || { rm -rf -- "$cachedir"; return 1; }
-      cat >| "$pscript" <<'SH'
-#!/bin/sh
-# $1 = cache dir, $2 = selected name, $3 = max source lines
-dir="$1"; name="$2"; max="${3:-48}"
-
-row=$(awk -F '\t' -v n="$name" '$1==n {print; exit}' "$dir/index.tsv")
-[ -z "$row" ] && exit 0
-
-type=$(printf '%s' "$row"    | cut -f2)
-desc=$(printf '%s' "$row"    | cut -f3)
-usg=$(printf '%s' "$row"    | cut -f4)
-na=$(printf '%s' "$row"     | cut -f5)
-src=$(printf '%s' "$row"    | cut -f6)
-
-case "$na" in true) na=True ;; *) na=False ;; esac
-
-printf '\033[1m%s\033[0m  \033[2m(%s, takes args: %s)\033[0m\n' "$name" "$type" "$na"
-[ -n "$desc" ] || desc='(no #:desc:)'
-[ -n "$usg" ]  || usg='(no #:usage:)'
-printf '%s\n\033[2m%s\033[0m\n\n' "$desc" "$usg"
-
-if [ -n "$src" ] && [ -r "$src" ]; then
-  printf '\033[2m──── %s ────\033[0m\n' "$src"
-  total=$(wc -l < "$src")
-  sed -n "1,${max}p" "$src"
-  if [ "$total" -gt "$max" ]; then
-    printf '\033[2m… %s more lines\033[0m\n' "$(( total - max ))"
-  fi
-else
-  printf '\033[2m(source not readable)\033[0m\n'
-fi
-SH
-      chmod +x "$pscript" 2>/dev/null || true
-      opts+=( --preview-window right:62%:wrap --preview "$pscript $cachedir {1} ${Q_PREVIEW_LINES:-48}" )
-      ;;
-  esac
-
-  # User extras go LAST so they override the built-ins (fzf honours the later flag).
-  [[ -n "$Q_FZF_OPTS" ]] && opts+=(${(z)Q_FZF_OPTS})
-
-  local chosen rc
-  chosen="$(
-    Q_build_fzf_lines | env -i PATH="$PATH" HOME="$HOME" \
+  opts=(--ansi --delimiter $'\t' --with-nth 1,2 --nth 1,2 --layout reverse --border)
+  {
+    case ${(L)Q_ENABLE_PREVIEW} in
+      1|true|yes|on)
+        [[ $Q_PREVIEW_LINES == <1-> ]] || { Q_err 'Q_PREVIEW_LINES must be positive'; return 2; }
+        cache=$(mktemp -d -t qprev.XXXXXXXX) || return 1
+        Q_make_preview_cache || return 1
+        opts+=(--preview-window right:62%:wrap --preview 'sh "$Q_CACHE/show" "$Q_CACHE" {3} "$Q_LIMIT"')
+        ;;
+    esac
+    [[ -z $Q_FZF_OPTS ]] || opts+=("${(@Q)${(z)Q_FZF_OPTS}}")
+    chosen=$(Q_build_fzf_lines | command env -i PATH="$PATH" HOME="$HOME" \
       TERM="${TERM:-xterm-256color}" LANG="${LANG:-C.UTF-8}" \
-      "$Q_FZF_CMD" "${opts[@]}"
-  )"
-  rc=$?
-  [[ -n "$cachedir" ]] && rm -rf -- "$cachedir" 2>/dev/null || true
-  [[ -n "$pscript"  ]] && rm -f  -- "$pscript"  2>/dev/null || true
-  (( rc == 0 )) || return $rc
-  print -r -- "$chosen"
+      Q_CACHE="$cache" Q_LIMIT="$Q_PREVIEW_LINES" "$Q_FZF_CMD" "${opts[@]}") || rc=$?
+    (( rc == 0 )) || return $rc
+    id=${chosen##*$'\t'}
+    [[ $chosen != *$'\n'* && $chosen == *$'\t'*$'\t'* && $id == <1-> && $id -le $#q_names ]] ||
+      { Q_err 'expected exactly one picker row'; return 1; }
+    q_selected=$q_names[$id]
+    [[ ${chosen%%$'\t'*} == "${q_selected//[[:cntrl:]]/ }" ]] ||
+      { Q_err 'unexpected picker result'; return 1; }
+  } always {
+    [[ -z $cache ]] || command rm -rf -- "$cache"
+  }
 }
 
+Q_dispatch() {
+  local q_target=$q_selected q_usage=$Q_IDX_usage[$q_selected] q_line q_arg
+  [[ -n $q_selected && -n $Q_IDX_source_type[$q_selected] ]] ||
+    { Q_err "unknown selection: $q_selected"; return 1; }
+  if [[ $Q_IDX_source_type[$q_selected] == script ]]; then
+    q_target=$Q_IDX_source_path[$q_selected]
+    [[ -f $q_target && -x $q_target ]] || { Q_err "no longer executable: $q_target"; return 1; }
+  fi
+  if [[ $Q_IDX_no_args[$q_selected] == true ]]; then
+    "$q_target" "$@"
+    return $?
+  fi
 
-# ----------------------------
-# Tests (simple sanity; return codes only)
-# ----------------------------
+  if [[ $Q_IDX_source_type[$q_selected] == script && -z ${aliases[$q_selected]} &&
+        ${commands[$q_selected]:-} == "$q_target" ]]; then
+    q_target=$q_selected
+  fi
+  q_line=${(q)q_target}
+  if (( $+aliases[$q_target] )); then q_line=${(qq)q_target}; fi
+  for q_arg in "$@"; do q_line+=" ${(qq)q_arg}"; done
+  q_line+=' '
+  if [[ $q_mode == widget ]]; then
+    [[ -z $BUFFER ]] || zle .push-line || return 1
+    BUFFER=$q_line CURSOR=$#q_line
+    zle reset-prompt
+    [[ -z $q_usage ]] || zle -M "$q_usage"
+  else
+    [[ -z $q_usage ]] || print -ru2 -- "$q_usage"
+    if [[ $q_mode == run && -o interactive && -t 1 && $ZSH_SUBSHELL == 0 ]]; then
+      print -z -- "$q_line"
+    else
+      print -r -- "$q_line"
+    fi
+  fi
+}
+
 Q_assert_eq() {
   local got="$1" want="$2" msg="$3"
   if [[ "$got" != "$want" ]]; then
@@ -507,196 +347,99 @@ Q_assert_eq() {
 Q_run_tests() {
   local tmp; tmp="$(mktemp -d)" || return 1
   local fail=0
+  {
 
-  local s1="$tmp/cq_script1"
-  cat > "$s1" <<'EOF'
-#!/usr/bin/env bash
-#:desc: Script one
-#:usage: cq_script1 <x>
-#:no-args: false
+    local s1="$tmp/cq_script1" s2="$tmp/cq_script2"
+    print -rl -- '#!/usr/bin/env bash' '#:desc: Script one' '#:usage: cq_script1 <x>' '#:no-args: false' 'echo hi' > "$s1"
+    Q_parse_metadata_from_file "$s1" || return 1
+    Q_assert_eq "$Q_P_DESC" "Script one" "file description" || fail=1
+    Q_assert_eq "$Q_P_USAGE" "cq_script1 <x>" "file usage" || fail=1
+    Q_assert_eq "$Q_P_NO_ARGS" "false" "explicit false" || fail=1
 
-echo "hi"
-EOF
-  chmod +x "$s1"
-
-  local meta desc usage no_args
-  Q_parse_metadata_from_file "$s1" || { Q_err "parse failed"; return 1; }
-  desc="$Q_P_DESC"; usage="$Q_P_USAGE"; no_args="$Q_P_NO_ARGS"
-
-  Q_assert_eq "$desc" "Script one" "parse desc from file" || fail=1
-  Q_assert_eq "$usage" "cq_script1 <x>" "parse usage from file" || fail=1
-  Q_assert_eq "$no_args" "false" "parse no-args from file" || fail=1
-
-  # absent tags must stay empty so --doctor can tell "false" from "not declared"
-  local s2="$tmp/cq_script2"
-  cat > "$s2" <<'EOF'
-#!/usr/bin/env bash
-#:desc: Only a description
-
-echo "hi"
-EOF
-  chmod +x "$s2"
-  Q_parse_metadata_from_file "$s2" || { Q_err "parse failed"; return 1; }
-  Q_assert_eq "$Q_P_USAGE"   ""                  "absent usage stays empty" || fail=1
-  Q_assert_eq "$Q_P_NO_ARGS" ""                  "absent no-args stays empty" || fail=1
-  Q_assert_eq "$Q_P_DESC"    "Only a description" "desc still parsed"       || fail=1
-
-  rm -rf "$tmp"
+    print -rl -- '#:desc: Only a description' 'echo hi' '#:no-args: true' > "$s2"
+    Q_parse_metadata_from_file "$s2" || return 1
+    Q_assert_eq "$Q_P_USAGE" "" "absent usage" || fail=1
+    Q_assert_eq "$Q_P_NO_ARGS" "" "ignore tags after code" || fail=1
+    Q_parse_text ': "#:desc: function header"'
+    Q_assert_eq "$Q_P_DESC" "function header" "quoted metadata" || fail=1
+    Q_parse_text '#:no-args: typo'
+    Q_assert_eq "$Q_P_NO_ARGS" false "invalid flags are editable" || fail=1
+  } always {
+    command rm -rf -- "$tmp"
+  }
   (( fail == 0 )) || return 1
   print -r -- "Q tests: OK"
   return 0
 }
 
-# ----------------------------
-# Main dispatcher (THIS is what makes subcommands work)
-# ----------------------------
 Q_main() {
   emulate -L zsh
-  # stop startup/debug tracing from polluting stdout
-  set +x 2>/dev/null || true
-  unsetopt xtrace 2>/dev/null || true
-  XTRACEFD=2
+  local q_mode=$1 q_opt q_selected q_name q_strict=0
+  shift
+  local Q_P_DESC Q_P_USAGE Q_P_NO_ARGS Q_P_WARN
+  local -A Q_IDX_source_type Q_IDX_source_path Q_IDX_desc Q_IDX_usage Q_IDX_no_args q_warn q_shadow q_action
+  local -a q_names q_orphans
 
-  local mode="run"
-  local parse_file=""
-  local parse_fn=""
-  local select_name=""
-  local -a pass_args=()
-
-  while [[ $# -gt 0 ]]; do
-    case "$1" in
-      --help|-h) mode="help"; shift ;;
-      --parse-file) mode="parse_file"; shift; parse_file="${1:-}"; shift ;;
-      --parse-function) mode="parse_fn"; shift; parse_fn="${1:-}"; shift ;;
-      --collect-functions) mode="collect_functions"; shift ;;
-      --collect-scripts) mode="collect_scripts"; shift ;;
-      --dump-index) mode="dump_index"; shift ;;
-      --doctor) mode="doctor"; shift ;;
-      --dump-fzf-input) mode="dump_fzf"; shift ;;
-      --select) mode="select"; shift; select_name="${1:-}"; shift ;;
-      --test) mode="test"; shift ;;
-      --) shift; pass_args+=("$@"); break ;;
-      *) pass_args+=("$1"); shift ;;
+  if [[ $q_mode == run ]]; then
+    case $1 in
+      --) shift ;;
+      -h|--help|--test|--collect-functions|--collect-scripts|--dump-index|--dump-fzf-input|--doctor|--parse-file|--parse-function|--select|--explain)
+        q_opt=$1; shift
+        q_mode=${q_opt#--}
+        case $q_mode in
+          parse-file|parse-function|select|explain)
+            [[ -n $1 && $1 != --* ]] || { Q_err "$q_opt requires an operand"; return 2; }
+            q_selected=$1; shift ;;
+          doctor) if [[ $1 == --strict ]]; then q_strict=1; shift; fi ;;
+          collect-*) q_mode=${q_mode#collect-} ;;
+        esac
+        if [[ $q_mode == select ]]; then
+          if [[ $1 == -- ]]; then shift
+          elif [[ $1 == --* || $1 == -h ]]; then Q_err 'use -- before command options'; return 2; fi
+        elif (( $# )); then Q_err "unexpected argument after $q_opt: $1"; return 2
+        fi ;;
+      -?*) Q_err "unknown option: $1 (use -- to forward options)"; return 2 ;;
     esac
-  done
+  fi
+  case $q_mode in
+    -h|help) Q_help; return ;;
+    test) Q_run_tests; return ;;
+    parse-file|parse-function)
+      "Q_parse_metadata_from_${q_mode#parse-}" "$q_selected" ||
+        { Q_err "cannot parse: $q_selected"; return 1; }
+      Q_print_metadata; return ;;
+  esac
 
-  case "$mode" in
-    help)
-      Q_help
-      return 0
-      ;;
-    parse_file)
-      [[ -n "$parse_file" ]] || return 1
-      Q_parse_metadata_from_file "$parse_file" || Q_die "failed to parse file: $parse_file"
-      ;;
-    parse_fn)
-      [[ -n "$parse_fn" ]] || return 1
-      Q_parse_metadata_from_function "$parse_fn" || Q_die "failed to parse function: $parse_fn"
-      ;;
-    collect_functions)
-      Q_collect_functions
-      ;;
-    collect_scripts)
-      Q_collect_script_paths
-      ;;
-    dump_index)
-      Q_dump_index
-      ;;
-    doctor)
-      Q_doctor
-      ;;
-    dump_fzf)
-      Q_dump_fzf_input
-      ;;
-    select)
-      [[ -n "$select_name" ]] || return 1
-      Q_build_index
-      Q_execute_or_template "$select_name" "${pass_args[@]}" || return 1
-      ;;
-    test)
-      Q_run_tests
-      ;;
-    run)
-      Q_build_index || return 1
-      (( ${#Q_IDX_source_type} > 0 )) || { Q_err "no ${Q_PREFIX}* commands found"; return 1; }
-
-      local chosen name
-      chosen="$(Q_run_fzf)" || return 1
-      [[ -n "$chosen" ]] || return 1
-
-      name="${chosen%%$'\t'*}"
-      Q_execute_or_template "$name" "${pass_args[@]}"
-      ;;
+  Q_build_index || return 1
+  case $q_mode in
+    functions|scripts) return 0 ;;
+    doctor) Q_doctor ;;
+    dump-index)
+      for q_name in "${q_names[@]}"; do
+        print -r -- "$q_name | $Q_IDX_source_type[$q_name] | no-args=$Q_IDX_no_args[$q_name] | desc=$Q_IDX_desc[$q_name] | usage=$Q_IDX_usage[$q_name] | src=$Q_IDX_source_path[$q_name]"
+      done ;;
+    dump-fzf-input) Q_build_fzf_lines ;;
+    explain)
+      [[ -n $Q_IDX_source_type[$q_selected] ]] || { Q_err "unknown command: $q_selected"; return 1; }
+      print -rl -- "Command: $q_selected" "Type: $Q_IDX_source_type[$q_selected]" \
+        "Source: $Q_IDX_source_path[$q_selected]" "Action: $q_action[$q_selected]" \
+        "Description: $Q_IDX_desc[$q_selected]" "Usage: $Q_IDX_usage[$q_selected]"
+      [[ -z $q_shadow[$q_selected] ]] || print -r -- "Shadowed candidates:$q_shadow[$q_selected]" ;;
+    select) Q_dispatch "$@" ;;
+    run|widget)
+      (( $#q_names )) || { Q_err "no $Q_PREFIX* commands found"; return 1; }
+      Q_run_fzf || return $?
+      Q_dispatch "$@" ;;
   esac
 }
 
 Q_widget() {
-  emulate -L zsh
-  set +x 2>/dev/null || true
-  unsetopt xtrace 2>/dev/null || true
-  XTRACEFD=2
-
-  local chosen name
-  Q_build_index || return
-  chosen="$(Q_run_fzf)" || return
-  [[ -n "$chosen" ]] || return
-  name="${chosen%%$'\t'*}"
-
-  local no_args="${Q_IDX_no_args[$name]:-false}"
-  if [[ "$no_args" == "true" ]]; then
-    "$name"
-    zle redisplay
-    return
-  fi
-
-  local u
-  u="$(Q_usage_for "$name")"
-
-  BUFFER="$(Q_command_template_for "$name")"
-  CURSOR=${#BUFFER}
-  zle reset-prompt
-  [[ -n "$u" ]] && zle -M "$u"
+  [[ -o interactive ]] && zle || { Q_err 'Q_widget requires ZLE'; return 1; }
+  local q_widget_rc=0
+  Q_main widget || q_widget_rc=$?
+  zle redisplay
+  return $q_widget_rc
 }
 
-Q() {
-  # If user asked for a subcommand/flag mode, run the dispatcher.
-  # (Add/remove flags here if you add more.)
-  local a
-  for a in "$@"; do
-    case "$a" in
-      --help|-h|--dump-index|--doctor|--dump-fzf-input|--collect-functions|--collect-scripts|--parse-file|--parse-function|--select|--test|--) 
-        Q_main "$@"
-        return $?
-        ;;
-    esac
-  done
-
-  # Interactive keybinding path (ZLE): do the good UX
-  if [[ -o interactive ]] && zle; then
-    zle Q_widget
-    return $?
-  fi
-
-  # Non-ZLE (typed "Q"): run picker and print guidance
-  emulate -L zsh
-  unsetopt xtrace 2>/dev/null || true
-
-  Q_build_index || return 1
-  local chosen name
-  chosen="$(Q_run_fzf)" || return 1
-  [[ -n "$chosen" ]] || return 1
-  name="${chosen%%$'\t'*}"
-
-  local no_args="${Q_IDX_no_args[$name]:-false}"
-  if [[ "$no_args" == "true" ]]; then
-    "$name"
-    return $?
-  fi
-
-  local usage="${Q_IDX_usage[$name]:-}"
-  [[ -n "$usage" ]] && print -ru2 -- "$usage"
-
-  # Queue the command for editing at the prompt (best possible outside ZLE)
-  print -z -- "$name "
-}
+Q() { Q_main run "$@" }
 

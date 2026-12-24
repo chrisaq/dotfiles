@@ -35,7 +35,7 @@
         }
       ]
     },
-    "carnelian": {
+    "muse-glimmer": {
       "baseUrl": "http://hexen.int.kotelett.no:18000/v1",
       "api": "openai-completions",
       "apiKey": "none",
@@ -43,17 +43,20 @@
         "supportsStore": false,
         "supportsDeveloperRole": false,
         "supportsReasoningEffort": true,
+        "supportsLongCacheRetention": false,
         "thinkingFormat": "openai",
-        "maxTokensField": "max_tokens"
+        "maxTokensField": "max_tokens",
+        "sendSessionAffinityHeaders": true,
+        "sessionAffinityFormat": "openai"
       },
       "models": [
         {
-          "id": "qwen4-35b-a3b-heretic-v3-ud-iq4_xs",
-          "name": "Qwen4 35B A3B Heretic v3 (Carnelian)",
+          "id": "glimmer_1_5",
+          "name": "Muse Glimmer 1.5 30B (hexen)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": "none",
-            "minimal": "minimal",
+            "off": "low",
+            "minimal": "low",
             "low": "low",
             "medium": "medium",
             "high": "high",
@@ -73,7 +76,78 @@
               }
             }
           },
-          "contextWindow": 131072
+          "contextWindow": 262144,
+          "maxTokens": 16384
+        }
+      ]
+    },
+    "litellm": {
+      "baseUrl": "https://litellm.k8s.int.kotelett.no/v1",
+      "api": "openai-completions",
+      "apiKey": "none",
+      "models": [
+        {
+          "id": "local-fast",
+          "name": "Local Fast (LiteLLM -> hexen / robert)",
+          "contextWindow": 262144,
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "maxTokens": 65536,
+          "inputLimits": {
+            "images": {
+              "resize": {
+                "maxWidth": 1920,
+                "maxHeight": 1920,
+                "maxBytes": 4718592,
+                "jpegQuality": 80
+              }
+            }
+          }
+        },
+        {
+          "id": "local-large",
+          "name": "Local Large (LiteLLM -> robert / hexen)",
+          "contextWindow": 262144,
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "maxTokens": 65536,
+          "inputLimits": {
+            "images": {
+              "resize": {
+                "maxWidth": 1920,
+                "maxHeight": 1920,
+                "maxBytes": 4718592,
+                "jpegQuality": 80
+              }
+            }
+          }
+        },
+        {
+          "id": "local-vision",
+          "name": "Local Vision (LiteLLM -> vision-capable)",
+          "contextWindow": 262144,
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "maxTokens": 65536,
+          "inputLimits": {
+            "images": {
+              "resize": {
+                "maxWidth": 1920,
+                "maxHeight": 1920,
+                "maxBytes": 4718592,
+                "jpegQuality": 80
+              }
+            }
+          }
         }
       ]
     }
