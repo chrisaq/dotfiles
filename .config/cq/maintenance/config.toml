@@ -142,17 +142,17 @@ browsers = ["firefox"] # Zen uses Firefox native messaging; other browsers are o
 gnupghome = "~/.config/gnupg"
 password_store = "~/Sync/Password-Store"
 
-[checks.taskwarrior]
-provider = "taskwarrior"
+[checks.aven]
+provider = "aven"
 enabled = true
 interval = 60
 timeout = 30
 
-[checks.taskwarrior.options]
+[checks.aven.options]
 stale_seconds = 86400
 
-[setup.taskwarrior]
-provider = "taskwarrior"
+[setup.aven]
+provider = "aven"
 enabled = true
 waybar = false
 

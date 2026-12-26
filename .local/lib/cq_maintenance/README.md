@@ -263,36 +263,21 @@ private recovery. Providers must validate ownership before planning writes,
 respect foreground authentication and keep secrets out of results/history.
 
 
-## Taskwarrior sync freshness
+## Aven sync health & freshness
 
-The enabled `taskwarrior` health check warns after 24 hours without a recorded
-successful sync (`checks.taskwarrior.options.stale_seconds = 86400`). It checks
-local metadata only, never the server or task descriptions. Sync is available
-through `cq_maintenance fix taskwarrior`, safe Fix all and the Waybar menu.
-Failed sync commands preserve the last successful timestamp.
+The enabled `aven` health check runs read-only `aven doctor --json` (never
+contacting the sync server or reading task contents). It verifies that sync is
+paired and enabled, the background daemon is installed and running with a
+matching executable, there are zero sync conflicts, and the last daemon sync is
+fresher than `checks.aven.options.stale_seconds` (default 24 hours / `86400`).
+Manual sync is available through `cq_maintenance fix aven`, safe Fix all, and
+the Waybar menu.
 
-The `taskwarrior` setup item links the portable `cq_task-sync-hook` into the
-configured Taskwarrior hooks directory (default `<data.location>/hooks`). It
-preserves existing hooks and refuses to replace a foreign file. The on-exit
-hook records successful manual `task sync` commands and triggers a local cache
-refresh, which signals Waybar. It requires hooks enabled and Taskwarrior 3.5.x
-(the verified API; 3.x versions >=3.5 are accepted, 4.x requires revalidation).
-The check deliberately runs its local `_get` queries with hooks off.
-
-Taskwarrior's database has no last-sync timestamp. Old database modification
-times are not used as a baseline: the first successful tracked sync establishes
-one. Records are private, machine local and keyed by data directory. Commands
-run with `rc.hooks=off` or using an uninstalled/custom hooks directory are not
-tracked, except syncs run by maintenance itself, whose exit status is recorded.
-Disable `[checks.taskwarrior]` on machines that do not use Taskwarrior. Its setup
-item is hidden from Waybar; the normal freshness check remains visible.
-
-
-Taskwarrior's `data.location` must be set in its private taskrc (for this setup,
-`data.location=~/.local/share/task`), rather than relying only on a shell's
-`TASKDATA` export. The systemd collector does not inherit interactive shell
-variables; otherwise it can query a different replica and report no sync even
-when shell syncs succeed. Health details show the replica actually inspected.
+The `aven` setup item verifies that `aven` is installed and paired on the
+machine, then enables `sync.enabled` and installs, repairs, or restarts
+`aven-daemon` as needed. Disable `[checks.aven]` on machines that do not use
+Aven. Its setup item is hidden from Waybar; the normal health check remains
+visible.
 
 
 Mail/contact sync waiting for a GPG unlock reports **pending**, including when

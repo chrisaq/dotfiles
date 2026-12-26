@@ -325,6 +325,6 @@ def get(name):
 
 
 # Independent providers can register the same four hooks without adding branches.
-from . import taskwarrior
+from . import aven
 
-PROVIDERS["taskwarrior"] = taskwarrior
+PROVIDERS["aven"] = aven

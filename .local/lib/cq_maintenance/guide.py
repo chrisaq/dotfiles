@@ -35,7 +35,7 @@ control to select relevant health checks, or use commands such as:
 ```sh
 cq_maintenance config disable mail
 cq_maintenance config disable contacts
-cq_maintenance config enable taskwarrior
+cq_maintenance config enable aven
 ```
 
 These are examples: disable only services this machine does not use. Setup has
@@ -66,7 +66,7 @@ If the plan is blocked, follow the listed instructions and press `r` to inspect 
   explicitly even when it can start. Review the PKGBUILD before building.
 - **gopass-jsonapi**: install/configure browser password integration, GPG home
   and password-store paths. Zen/Firefox is the default browser target.
-- **taskwarrior**: install the hook that records successful manual task syncs.
+- **aven**: enable automatic Aven sync and install/repair its background daemon.
 
 Opening this screen and previewing plans do not install packages, decrypt
 credentials or start syncs. Apply runs the selected reviewed plan and its needed
@@ -94,15 +94,16 @@ Review the remaining warnings in the dashboard. Select a service and use
 **Fix selected** to review its sync/repair. Authentication can happen during
 these explicit actions. Setup readiness alone does not prove a successful sync.
 
-For Taskwarrior, after restoring its private server configuration:
+For Aven, after pairing this device (`aven sync join` or `aven sync setup`):
 
 ```sh
-cq_maintenance fix taskwarrior
+cq_maintenance setup aven --apply
+cq_maintenance fix aven
 ```
 
-The first successful tracked sync establishes the local timestamp. Manual
-`task sync` is tracked after hook setup with hooks enabled. The health check
-warns after 24 hours without success; failed attempts do not reset the clock.
+The health check reads `aven doctor --json` without contacting the server,
+verifies the sync daemon is healthy with no conflicts, and warns after 24 hours
+without a recorded daemon sync.
 Mail and contacts similarly need a successful sync before freshness is known.
 
 ## Daily use and help

@@ -43,7 +43,7 @@ class GuideCLITests(unittest.TestCase):
                     self.assertEqual(result.exit_code,0,result.output)
                     self.assertIn('First machine setup',result.output)
                     self.assertIn('setup-status',result.output)
-                    self.assertIn('taskwarrior',result.output)
+                    self.assertIn('aven',result.output)
                     self.assertIn('config.local.toml',result.output)
             run.assert_not_called();dashboard.assert_not_called()
 
